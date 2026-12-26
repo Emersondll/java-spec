@@ -10,7 +10,7 @@ Do not add a second database, Redis, or a second migration tool unless the task 
 - Dialect is the one Boot auto-configures for that driver. Do not pin a dialect class unless the project already does.
 - Primary keys are `bigint` generated identity, mapped as `Long`.
 - Case-sensitive identifiers. Quote nothing unless the existing schema already quotes it.
-- Indexes for every column used in a filter, join, or uniqueness check (`18b`). Partial indexes are allowed when the query is partial. Name them `idx_<table>_<columns>`.
+- Indexes for every column used in a filter, join, or uniqueness check (`23-jpa.md`). Partial indexes are allowed when the query is partial. Name them `idx_<table>_<columns>`.
 - A unique constraint backs a uniqueness rule. A unique index alone is not the error contract: catch the constraint violation and raise `ConflictException` (409), not a 500.
 
 ## MySQL
@@ -25,7 +25,7 @@ Do not add a second database, Redis, or a second migration tool unless the task 
 
 Use Spring Data JPA or Spring Data MongoDB. Drop to `JdbcClient` or `JdbcTemplate` only for a query the repository cannot express, in the same repository adapter. Do not open a `DriverManager` connection. Bind parameters. Never concatenate a request value into SQL.
 
-A native query still needs the index from `18b`. Paginate it. Do not `SELECT *` for a list.
+A native query still needs the index from `23-jpa.md`. Paginate it. Do not `SELECT *` for a list.
 
 ## Transactions, isolation, locking
 
@@ -63,7 +63,7 @@ Hikari is the pool Boot configures. Set `maximum-pool-size`, `minimum-idle`, and
 
 One tool. Flyway for a new JPA service. Liquibase if `liquibase-core` is already a dependency. Mongock for MongoDB. Never `ddl-auto: update` in prod. `ddl-auto: validate`.
 
-Flyway: `src/main/resources/db/migration/V{n}__description.sql`. Versions only increase. Do not edit a migration that has run.
+Flyway: `src/main/resources/db/migration/V<YYYYMMDDHHMMSS>__<description>.sql` (`23-jpa.md`). Versions only increase. Do not edit a migration that has run.
 
 Liquibase: `src/main/resources/db/changelog/db.changelog-master.yaml` includes versioned files. One change set per change, with an author and an id. Do not add Flyway beside it.
 

@@ -152,7 +152,7 @@ import com.company.domain.UserStatus;
  * Repository interface for User persistence operations.
  * 
  * All imports are used:
- * ✓ List: findByStatusAndCreatedAfter return type
+ * ✓ List: findByStatusAndCreatedAtAfter return type
  * ✓ Optional: findByEmail return type
  * ✓ Page, Pageable: findByStatus method
  * ✓ MongoRepository: extends for CRUD
@@ -165,7 +165,7 @@ public interface UserRepository extends MongoRepository<User, String> {
     
     Optional<User> findByEmail(String email);
     
-    List<User> findByStatusAndCreatedAfter(UserStatus status, Instant createdAt);
+    List<User> findByStatusAndCreatedAtAfter(UserStatus status, Instant createdAt);
     
     Page<User> findByStatus(UserStatus status, Pageable pageable);
     
@@ -383,7 +383,6 @@ public class UserController {
     public ResponseEntity<UserResponse> createUser(
         @Valid @RequestBody CreateUserRequest request
     ) {
-        log.info("Creating user. email={}", request.email());
         
         UserResponse created = userService.createUser(request);
         

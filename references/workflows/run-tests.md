@@ -14,7 +14,7 @@ End-to-end flow to create or extend tests until the JaCoCo gates pass **with tes
 
 ## Step 0: Baseline
 
-1. Detect the database (Mongo or JPA) from `pom.xml`. `@SpringBootTest` and slice tests need it running (Testcontainers, or the Docker commands in the quick rules).
+1. Detect the database (Mongo or JPA) from `pom.xml` or `build.gradle(.kts)`. `@SpringBootTest` and slice tests need it running (Testcontainers, or the Docker commands in the quick rules).
 2. Run `./mvnw clean verify` and keep the result. If it is already red, report that before writing anything.
 3. Rank the work from the JaCoCo CSV, worst first, services before everything else:
 
@@ -84,7 +84,7 @@ class UserServiceTest {
             when(userRepository.existsByEmail(request.email())).thenReturn(true);
 
             assertThatThrownBy(() -> userService.create(request))
-                .isInstanceOf(DuplicateResourceException.class);
+                .isInstanceOf(ConflictException.class);
 
             verify(userRepository, never()).save(any());
         }

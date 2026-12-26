@@ -200,6 +200,21 @@ public class RabbitMQConfig {
             .to(orderEventsExchange)
             .with(ORDER_CREATED_RK);
     }
+
+    /**
+     * Binding: dlx → order.payment.process.dlq. Without it the broker drops dead-lettered messages.
+     *
+     * @param paymentDeadLetterQueue dead letter queue
+     * @param deadLetterExchange     dead letter exchange
+     * @return configured Binding
+     */
+    @Bean
+    public Binding paymentDeadLetterBinding(Queue paymentDeadLetterQueue,
+                                            DirectExchange deadLetterExchange) {
+        return BindingBuilder.bind(paymentDeadLetterQueue)
+            .to(deadLetterExchange)
+            .with(PAYMENT_DLQ);
+    }
 }
 ```
 
@@ -281,20 +296,30 @@ public class OrderCreatedConsumer {
      * Processes the {@code order.created} event. Silently discards it if the
      * {@code eventId} has already been processed (idempotency guard).
      *
-     * @param event event envelope received from the broker
+     * The ack is sent after the service transaction commits. An exception is not caught here:
+     * the listener retry runs, then the message is rejected to the DLQ.
+     *
+     * @param event   event envelope received from the broker
+     * @param channel channel that delivered the message
+     * @param tag     delivery tag to acknowledge
+     * @throws IOException if the ack cannot be sent
      */
     @RabbitListener(queues = RabbitMQConfig.PAYMENT_QUEUE)
-    public void onOrderCreated(DomainEvent<OrderCreatedPayload> event) {
+    public void onOrderCreated(DomainEvent<OrderCreatedPayload> event, Channel channel,
+                               @Header(AmqpHeaders.DELIVERY_TAG) long tag) throws IOException {
         if (processedEventRepository.existsByEventId(event.eventId())) {
             log.warn("Duplicate event discarded: eventId={}", event.eventId());
+            channel.basicAck(tag, false);
             return;
         }
         log.info("Processing event: eventType={} aggregateId={}", event.eventType(), event.aggregateId());
-        paymentService.processPayment(event.payload());
-        processedEventRepository.markAsProcessed(event.eventId());
+        paymentService.processOnce(event.eventId(), event.payload());
+        channel.basicAck(tag, false);
     }
 }
 ```
+
+`processOnce` is one `@Transactional` method. It inserts the event id into the inbox, which has a unique constraint, and applies the payment. The `existsByEventId` check is only a shortcut: two concurrent deliveries can both pass it, and the constraint is what stops the second one (`34-messaging.md`).
 
 ---
 
@@ -303,10 +328,10 @@ public class OrderCreatedConsumer {
 ```yaml
 spring:
   rabbitmq:
-    host: ${RABBITMQ_HOST:localhost}
+    host: ${RABBITMQ_HOST}
     port: ${RABBITMQ_PORT:5672}
-    username: ${RABBITMQ_USER:guest}
-    password: ${RABBITMQ_PASSWORD:guest}
+    username: ${RABBITMQ_USER}
+    password: ${RABBITMQ_PASSWORD}
     virtual-host: /
     publisher-confirm-type: correlated
     publisher-returns: true
@@ -358,7 +383,3 @@ OrderService          PaymentService        ContractService
 - [ ] DLQ configured on all consumer queues
 - [ ] Credentials via environment variables (never hardcoded)
 - [ ] Logs include `eventType`, `aggregateId` and `eventId` on every publish/consume
-
----
-
-*Maintained by [Emerson Lima](https://github.com/Emersondll)*

@@ -138,7 +138,7 @@ Change the contract first, in a compatible way (scenario 34). Deploy consumers t
 
 ## 34. Breaking API or event
 
-Add a field or a new path version. Do not rename or remove a field in the same release callers still use. Events increment `eventVersion` and keep the previous consumer until producers have moved (`34-messaging.md`). A contract test (`37-more-tests.md`) covers the boundary when the project has one. The OpenAPI file changes in the same commit as the mapping.
+Add a field or a new path version. Do not rename or remove a field in the same release callers still use. Events increment `version` and keep the previous consumer until producers have moved (`34-messaging.md`). A contract test (`37-more-tests.md`) covers the boundary when the project has one. The OpenAPI file changes in the same commit as the mapping.
 
 ## 35. Reprocess messages
 

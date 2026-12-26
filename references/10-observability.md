@@ -84,49 +84,23 @@
 public class UserService {
     
     /**
-     * Create user with comprehensive logging.
-     * 
+     * Creates a user and logs the business outcome once.
+     * Failures are logged by the central handler, not logged and rethrown here.
+     *
      * @param request user creation request
      * @return created user response
+     * @throws ConflictException if the email is already registered
      */
     @Transactional
     public UserResponse createUser(CreateUserRequest request) {
-        // INFO: Log business operation start
-        log.info("Creating user. email={}", request.email());
-        
-        long startTime = System.currentTimeMillis();
-        
-        try {
-            // Validation
-            if (userRepository.existsByEmail(request.email())) {
-                log.warn("User creation failed: email already exists. email={}", request.email());
-                throw new EmailAlreadyExistsException(request.email());
-            }
-            
-            // Persistence
-            User user = User.from(request);
-            User saved = userRepository.save(user);
-            
-            long duration = System.currentTimeMillis() - startTime;
-            
-            // INFO: Log successful completion with metrics
-            log.info("User created successfully. userId={}, email={}, duration={}ms", 
-                saved.getId(), saved.getEmail(), duration);
-            
-            return UserResponse.fromDomain(saved);
-            
-        } catch (Exception e) {
-            long duration = System.currentTimeMillis() - startTime;
-            
-            // ERROR: Log failure with full context and exception
-            log.error("User creation failed. email={}, duration={}ms", 
-                request.email(), duration, e);
-            
-            // Re-throw or wrap exception
-            throw new UserCreationException("Cannot create user: " + e.getMessage(), e);
+        if (userRepository.existsByEmail(request.email())) {
+            throw new ConflictException("Email already registered");
         }
+        User saved = userRepository.save(User.from(request));
+        log.info("User created. userId={}", saved.getId());
+        return UserResponse.fromDomain(saved);
     }
-    
+
     /**
      * Find user with DEBUG logging for diagnostics.
      * 
@@ -138,8 +112,8 @@ public class UserService {
         
         return userRepository.findById(userId)
             .map(user -> {
-                log.debug("User found. userId={}, email={}, status={}", 
-                    user.getId(), user.getEmail(), user.getStatus());
+                log.debug("User found. userId={}, status={}", 
+                    user.getId(), user.getStatus());
                 return UserResponse.fromDomain(user);
             })
             .orElseThrow(() -> {
@@ -152,79 +126,14 @@ public class UserService {
 
 ### Request Context Logging (MDC)
 
-> See also: **19-errors.md** — `traceId` MDC key is included in every error response envelope
-> See also: **18-security.md** — GatewayAuthFilter and JWT subject extraction
+Micrometer Tracing puts `traceId` and `spanId` in the MDC for every request. `ErrorResponse.of` reads that `traceId` (`19-errors.md`). Do not write a filter that sets `traceId` or generates a request id: it replaces the real trace id, and the logs no longer match the trace in Tempo (`32-logging.md`).
 
-```java
-/**
- * Filter adding request context to all logs.
- * MDC (Mapped Diagnostic Context) threads request-scoped attributes.
- * All logs from this request will include these attributes.
- *
- * MDC Variables:
- * - traceId: Distributed trace ID (also used by ErrorResponse envelope)
- * - requestId: Unique identifier for this request (uuid, kept for log backward-compat)
- * - userId: User making request (from JWT or session)
- * - method: HTTP method (GET, POST, etc)
- * - path: Request path
- * - duration: Total request duration
- */
-@Component
-@Slf4j
-public class RequestContextFilter extends OncePerRequestFilter {
-    
-    private static final String REQUEST_ID = "requestId";
-    private static final String USER_ID = "userId";
-    private static final String METHOD = "method";
-    private static final String PATH = "path";
-    
-    @Override
-    protected void doFilterInternal(
-        HttpServletRequest request,
-        HttpServletResponse response,
-        FilterChain filterChain
-    ) throws ServletException, IOException {
-        
-        String requestId = UUID.randomUUID().toString();
-        String userId = extractUserId(request);
-        
-        // Add to MDC (thread-local context)
-        // traceId is the key used by ErrorResponse.of() — must be set here
-        MDC.put("traceId", requestId);
-        MDC.put(REQUEST_ID, requestId);  // kept for backward-compat log queries
-        MDC.put(USER_ID, userId);
-        MDC.put(METHOD, request.getMethod());
-        MDC.put(PATH, request.getRequestURI());
-        
-        long startTime = System.currentTimeMillis();
-        
-        try {
-            log.debug("Incoming request. requestId={}, method={}, path={}", 
-                requestId, request.getMethod(), request.getRequestURI());
-            
-            filterChain.doFilter(request, response);
-            
-            long duration = System.currentTimeMillis() - startTime;
-            log.info("Request completed. status={}, duration={}ms", 
-                response.getStatus(), duration);
-            
-        } finally {
-            MDC.clear();  // Clean up to prevent memory leaks
-        }
-    }
-    
-    /**
-     * Extract user ID from JWT or session.
-     * Returns "anonymous" if not authenticated.
-     * 
-     * @param request HTTP request
-     * @return user identifier or "anonymous"
-     */
-    private String extractUserId(HttpServletRequest request) {
-        // Extract subject from JWT — see 18-security.md for GatewayAuthFilter JWT extraction
-        return "anonymous";  // replaced at runtime by GatewayAuthFilter
-    }
-}
+Print it from the pattern:
+
+```yaml
+logging:
+  pattern:
+    level: "%5p [%X{traceId:-},%X{spanId:-}]"
 ```
 
 ## Metrics with Micrometer
@@ -255,12 +164,7 @@ management:
   endpoint:
     health:
       show-details: when-authorized
-    metrics:
-      enabled: true
   metrics:
-    export:
-      prometheus:
-        enabled: true
     distribution:
       percentiles-histogram:
         http.server.requests: true
@@ -406,7 +310,7 @@ Spring Cloud Sleuth and Zipkin are deprecated. Use **Micrometer Tracing** with t
     <artifactId>micrometer-tracing-bridge-otel</artifactId>
 </dependency>
 <dependency>
-    <groupId>io.opentelemetry.exporter</groupId>
+    <groupId>io.opentelemetry</groupId>
     <artifactId>opentelemetry-exporter-otlp</artifactId>
 </dependency>
 ```
@@ -421,6 +325,8 @@ management:
     tracing:
       endpoint: http://otel-collector:4318/v1/traces
 ```
+
+On Boot 4 the endpoint key is `management.opentelemetry.tracing.export.otlp.endpoint`. Boot 4 ignores the Boot 3 name shown here (`01-versions.md`).
 
 ### Manual Span Creation
 
@@ -455,12 +361,10 @@ public class UserService {
      */
     @Transactional
     public UserResponse createUser(CreateUserRequest request) {
-        log.info("Creating user. email={}", request.email());
         
         // Manual span for email verification (Micrometer Tracing API)
         Span emailSpan = tracer.nextSpan().name("email-verification").start();
         try (Tracer.SpanInScope scope = tracer.withSpan(emailSpan)) {
-            emailSpan.tag("email", request.email());
             validateEmail(request.email());
         } catch (Exception e) {
             emailSpan.error(e);
@@ -555,7 +459,7 @@ healthcheck:
 
 - [ ] Structured logging enabled (JSON in production)
 - [ ] All INFO-level logs include business context
-- [ ] Request ID (MDC) propagated through entire flow
+- [ ] `traceId` in the MDC comes from Micrometer Tracing, and no filter overwrites it
 - [ ] Metrics collected for critical operations
 - [ ] Custom gauges for business metrics
 - [ ] Distributed tracing enabled (trace ID in logs)

@@ -62,6 +62,7 @@ Read the build file and the profile files. `pom.xml` means Maven. `build.gradle`
 **Configuration**
 - A new service uses YAML (`application.yml` and `application-{profile}.yml`). If the repository already uses `application.properties` for a profile, edit that file and do not convert it unless the user asks. Do not define the same key in both formats.
 - Base configuration holds shared non-secret settings. `security.gateway.token` is `${GATEWAY_TOKEN}` with no default. A local default is allowed only in the dev profile.
+- A secret or key is never a literal, never has a default outside dev and test, and never appears in a report. A missing or blank value stops the startup. When you find one in the project, follow `references/workflows/secrets.md`.
 - Trace sampling is 1.0 in dev and test, and 0.1 in prod. The base file does not force 1.0.
 - On Boot 4, set `spring.jackson.deserialization.fail-on-null-for-primitives: false` only when an existing contract sends JSON null into a primitive. Prefer a wrapper type or Bean Validation over disabling the check for new fields.
 
@@ -121,6 +122,7 @@ Paths are relative to this skill. Read the workflow file in full when the task m
 | Imports | `references/15-imports.md` |
 | Stereotype annotations | `references/16-annotations.md` |
 | Generate OpenAPI from the controllers, and apply JavaDoc | `references/workflows/generate-openapi.md`, `references/17-openapi.md`, and `references/07-java.md` |
+| Passwords, tokens, keys, or a secret found in the project | `references/workflows/secrets.md` |
 | Gateway token, IDOR | `references/18-security.md` |
 | Error envelope | `references/19-errors.md` |
 | RabbitMQ, saga, outbox, DLQ | `references/20-rabbitmq.md` |
@@ -140,7 +142,7 @@ Paths are relative to this skill. Read the workflow file in full when the task m
 | Logging, trace id, `AppConstants` | `references/32-logging.md` |
 | Idempotency-Key | `references/28-idempotency.md` |
 | Branching and pull requests | `references/30-git.md` |
-| CI, secrets, Kubernetes | `references/31-cicd.md` |
+| CI, Vault, Kubernetes | `references/31-cicd.md` |
 | Persona | `references/03-conduct.md` |
 
 ## Workflow

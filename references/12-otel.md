@@ -6,250 +6,102 @@
 > See also: **25-maven.md** — complete managed dependency list (never pin OTel versions manually)
 > See also: **11-docker.md** — base Docker and Docker Compose setup
 
-## Complete Observability Stack Architecture
+## Architecture
 
 ```
-┌────────────────────────────────────────────────────────────────┐
-│                    Java Spring Boot App                        │
-│  (Instrumented with OpenTelemetry SDK)                        │
-└────────────────┬───────────────────────────────────────────────┘
-                 │
-    ┌────────────┼────────────┬─────────────┐
-    ↓            ↓            ↓             ↓
-┌────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐
-│ Logs   │ │ Metrics  │ │ Traces   │ │ Events   │
-└───┬────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘
-    │           │            │            │
-    └───────────┼────────────┼────────────┘
-                ↓
-    ┌───────────────────────────────┐
-    │ OpenTelemetry Collector       │
-    │ (OTLP Protocol Receiver)      │
-    └───┬───────────────┬───────────┘
-        │               │
-        ↓               ↓
-    ┌────────┐    ┌─────────┐
-    │  Loki  │    │ Tempo   │
-    │ (Logs) │    │(Traces) │
-    └────┬───┘    └────┬────┘
-         │             │
-    ┌────┴─────┬───────┴────┐
-    ↓          ↓            ↓
-┌──────────────────────────────────┐
-│       Prometheus Scrape           │
-│       (Metrics Collection)        │
-└────┬─────────────────────────────┘
-     │
-     ↓
-┌──────────────────────────────────┐
-│   Grafana Dashboard              │
-│   (Visualization & Alerting)     │
-└──────────────────────────────────┘
+app ── OTLP traces, logs ──> OpenTelemetry Collector ──> Tempo (traces)
+ │                                                  └──> Loki (logs)
+ └── /actuator/prometheus <── scraped by Prometheus
+Grafana reads Prometheus, Loki, and Tempo
 ```
+
+Metrics reach Prometheus by one path only, the scrape. Exporting them through the collector as well counts everything twice.
 
 ---
 
 ## Docker Compose Configuration
 
-### Complete docker-compose.yml
+This stack is for local development. Replace `COLLECTOR_VERSION`, `LOKI_VERSION`, `TEMPO_VERSION`, `PROMETHEUS_VERSION`, and `GRAFANA_VERSION` with pinned releases (`01-versions.md`). Loki and Tempo change their configuration format between releases, so `latest` breaks this file without warning.
 
 ```yaml
-# docker-compose.yml - Complete Observability Stack
-version: '3.9'
-
+# docker-compose.yml
 services:
-  # ==================== APPLICATION ====================
-  
   app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: java-app
+    build: .
     depends_on:
+      mongo:
+        condition: service_healthy
       otel-collector:
-        condition: service_healthy
-      prometheus:
-        condition: service_healthy
-      grafana:
-        condition: service_healthy
+        condition: service_started
     environment:
-      # OpenTelemetry Configuration
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
-      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
-      OTEL_SERVICE_NAME: java-application
-      OTEL_TRACES_EXPORTER: otlp
-      OTEL_METRICS_EXPORTER: otlp
-      OTEL_LOGS_EXPORTER: otlp
-      
-      # Spring Boot Configuration
       SPRING_PROFILES_ACTIVE: dev
-      SPRING_DATA_MONGODB_URI: mongodb://mongo:27017/app
-      
-      # JVM Configuration
-      JVM_OPTS: "-Xms512m -Xmx1024m -XX:+UseG1GC"
-      
-      # Logging
-      LOGGING_LEVEL_ROOT: INFO
-      LOGGING_LEVEL_COM_COMPANY: DEBUG
+      MONGODB_URI: mongodb://mongo:27017/app
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN}
     ports:
       - "8080:8080"
-      - "8081:8081"
-    networks:
-      - observability
-    volumes:
-      - ./logs:/var/log/app
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
 
-  # ==================== DATABASES ====================
-  
   mongo:
     image: mongo:MONGO_MAJOR
-    container_name: mongo-db
-    environment:
-      MONGO_INITDB_DATABASE: app
-    ports:
-      - "27017:27017"
     volumes:
       - mongo_data:/data/db
-    networks:
-      - observability
     healthcheck:
       test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  # ==================== OBSERVABILITY STACK ====================
-  
-  # OpenTelemetry Collector - Central collection point
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:latest
-    container_name: otel-collector
-    environment:
-      GOGC: 80
-    ports:
-      # OTLP Receiver
-      - "4317:4317"  # OTLP gRPC receiver
-      - "4318:4318"  # OTLP HTTP receiver
-      # Metrics
-      - "8889:8889"  # Prometheus exporter
-      - "8888:8888"  # Metrics endpoint
-      # Traces
-      - "13133:13133" # health check
-      - "55679:55679" # zpages
+    image: otel/opentelemetry-collector-contrib:COLLECTOR_VERSION
+    command: ["--config=/etc/otel-collector-config.yaml"]
     volumes:
-      - ./otel-collector-config.yaml:/etc/otel-collector-config.yaml
-    command: 
-      - "--config=/etc/otel-collector-config.yaml"
+      - ./otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+    ports:
+      - "4317:4317"  # OTLP gRPC
+      - "4318:4318"  # OTLP HTTP
     depends_on:
-      - prometheus
       - loki
       - tempo
-    networks:
-      - observability
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:13133"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
 
-  # Prometheus - Metrics time-series database
   prometheus:
-    image: prom/prometheus:latest
-    container_name: prometheus
-    environment:
-      TZ: UTC
+    image: prom/prometheus:PROMETHEUS_VERSION
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
     ports:
       - "9090:9090"
-    volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml
-      - prometheus_data:/prometheus
-    command:
-      - '--config.file=/etc/prometheus/prometheus.yml'
-      - '--storage.tsdb.path=/prometheus'
-      - '--storage.tsdb.retention.time=7d'
-    networks:
-      - observability
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9090"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
 
-  # Loki - Log aggregation
   loki:
-    image: grafana/loki:latest
-    container_name: loki
+    image: grafana/loki:LOKI_VERSION
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    volumes:
+      - ./loki-config.yml:/etc/loki/local-config.yaml:ro
+      - loki_data:/loki
     ports:
       - "3100:3100"
-    volumes:
-      - ./loki-config.yml:/etc/loki/local-config.yaml
-      - loki_data:/loki
-    command:
-      - -config.file=/etc/loki/local-config.yaml
-    networks:
-      - observability
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:3100/ready"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
 
-  # Tempo - Distributed tracing
   tempo:
-    image: grafana/tempo:latest
-    container_name: tempo
-    ports:
-      - "3200:3200"  # HTTP API — Grafana accesses Tempo here
-      # Port 4317 NOT exposed on host — otel-collector routes to tempo:4317 within Docker network
-      # (otel-collector already binds 4317:4317; two containers cannot share the same host port)
+    image: grafana/tempo:TEMPO_VERSION
+    command: ["-config.file=/etc/tempo-config.yaml"]
     volumes:
-      - ./tempo-config.yml:/etc/tempo-config.yaml
+      - ./tempo-config.yml:/etc/tempo-config.yaml:ro
       - tempo_data:/var/tempo
-    command:
-      - -config.file=/etc/tempo-config.yaml
-    networks:
-      - observability
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:3200"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # Grafana - Visualization & Alerting
-  grafana:
-    image: grafana/grafana:latest
-    container_name: grafana
-    environment:
-      GF_SECURITY_ADMIN_PASSWORD: admin
-      GF_USERS_ALLOW_SIGN_UP: false
-      GF_AUTH_BASIC_ENABLED: true
-      GF_PATHS_PROVISIONING: /etc/grafana/provisioning
     ports:
-      - "3000:3000"
+      - "3200:3200"  # OTLP stays inside the network. The collector owns host port 4317
+
+  grafana:
+    image: grafana/grafana:GRAFANA_VERSION
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - grafana_data:/var/lib/grafana
-      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards
-      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+    ports:
+      - "3000:3000"
     depends_on:
       - prometheus
       - loki
       - tempo
-    networks:
-      - observability
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-networks:
-  observability:
-    driver: bridge
 
 volumes:
   mongo_data:
@@ -259,6 +111,8 @@ volumes:
   grafana_data:
 ```
 
+The collector image has no shell and no `curl`, so a `curl` health check on it never passes and anything waiting for `service_healthy` never starts. The application retries its exports, so `service_started` is enough.
+
 ---
 
 ## Configuration Files
@@ -266,9 +120,7 @@ volumes:
 ### otel-collector-config.yaml
 
 ```yaml
-# OpenTelemetry Collector Configuration
 receivers:
-  # OTLP Protocol - Native OpenTelemetry Protocol
   otlp:
     protocols:
       grpc:
@@ -276,197 +128,89 @@ receivers:
       http:
         endpoint: 0.0.0.0:4318
 
-  # Prometheus Scrape Configuration
-  prometheus:
-    config:
-      scrape_configs:
-        - job_name: 'java-app'
-          static_configs:
-            - targets: ['localhost:8080']
-          metrics_path: '/actuator/prometheus'
-          scrape_interval: 15s
-          scrape_timeout: 10s
-
 processors:
-  # Batch Processing - Improve throughput
   batch:
     send_batch_size: 1000
     timeout: 10s
     send_batch_max_size: 2000
 
-  # Attributes Processing
-  attributes:
-    actions:
-      - key: service.version
-        value: "1.0.0"
-        action: insert
-      - key: environment
-        value: "development"
-        action: insert
-
-  # Sampling - Reduce volume
-  tail_sampling:
-    policies:
-      # Always sample errors
-      - name: error-traces
-        type: status_code
-        status_code:
-          status_codes: [ERROR]
-      
-      # Sample 10% of successful traces
-      - name: probabilistic
-        type: probabilistic
-        probabilistic:
-          sampling_percentage: 10
-
 exporters:
-  # Prometheus - Metrics Export
-  prometheus:
-    endpoint: "0.0.0.0:8889"
-    namespace: "otel"
-
-  # Loki - Logs Export
-  loki:
-    endpoint: http://loki:3100/loki/api/v1/push
-    labels:
-      service: java-app
-      environment: development
-
-  # Tempo - Traces Export
-  otlp:
-    client:
-      endpoint: tempo:4317
-      tls:
-        insecure: true
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
 
 service:
   pipelines:
-    # Traces Pipeline: Receive → Process → Export
     traces:
       receivers: [otlp]
-      processors: [batch, attributes, tail_sampling]
-      exporters: [otlp]
-    
-    # Metrics Pipeline
-    metrics:
-      receivers: [otlp, prometheus]
-      processors: [batch, attributes]
-      exporters: [prometheus]
-    
-    # Logs Pipeline
+      processors: [batch]
+      exporters: [otlp/tempo]
     logs:
       receivers: [otlp]
-      processors: [batch, attributes]
-      exporters: [loki]
-
-  telemetry:
-    logs:
-      level: info
+      processors: [batch]
+      exporters: [otlphttp/loki]
 ```
+
+Sampling is decided once, in the application (`management.tracing.sampling.probability`). Add `tail_sampling` here only when the application sends 100% and the collector must keep every error. Two sampling steps multiply: 10% of 10% leaves 1%.
 
 ### prometheus.yml
 
 ```yaml
-# Prometheus Configuration
 global:
   scrape_interval: 15s
-  evaluation_interval: 15s
-  external_labels:
-    cluster: 'local'
-    environment: 'development'
 
 scrape_configs:
-  # Java Application Metrics
-  - job_name: 'java-app'
+  - job_name: java-app
+    metrics_path: /actuator/prometheus
     static_configs:
       - targets: ['app:8080']
-    metrics_path: '/actuator/prometheus'
-    scrape_interval: 15s
-    scrape_timeout: 10s
-
-  # OpenTelemetry Collector Metrics
-  - job_name: 'otel-collector'
-    static_configs:
-      - targets: ['otel-collector:8889']
-
-  # Prometheus Self
-  - job_name: 'prometheus'
-    static_configs:
-      - targets: ['localhost:9090']
-
-alerting:
-  alertmanagers:
-    - static_configs:
-        - targets: []
 ```
 
 ### loki-config.yml
 
 ```yaml
-# Loki Configuration for Log Aggregation
 auth_enabled: false
-
-ingester:
-  chunk_idle_period: 3m
-  chunk_retain_period: 1m
-  max_chunk_age: 1h
-  chunk_encoding: snappy
-  lifecycler:
-    ring:
-      kvstore:
-        store: inmemory
-      replication_factor: 1
-
-limits_config:
-  enforce_metric_name: false
-  reject_old_samples: true
-  reject_old_samples_max_age: 168h
-
-schema_config:
-  configs:
-    - from: 2020-10-24
-      store: boltdb-shipper
-      object_store: filesystem
-      schema:
-        version: v11
-        index:
-          prefix: index_
-          period: 24h
 
 server:
   http_listen_port: 3100
-  log_level: info
 
-storage_config:
-  boltdb_shipper:
-    active_index_directory: /loki/boltdb-shipper-active
-    shared_store: filesystem
-  filesystem:
-    directory: /loki/chunks
+common:
+  path_prefix: /loki
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+
+schema_config:
+  configs:
+    - from: 2024-04-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
 ```
 
 ### tempo-config.yml
 
 ```yaml
-# Tempo Configuration for Distributed Tracing
-auth_enabled: false
+server:
+  http_listen_port: 3200
 
 distributor:
-  rate_limit_bytes: 10000000
-  max_request_duration: 5m
-
-receiver:
-  otlp:
-    protocols:
-      grpc:
-        endpoint: 0.0.0.0:4317
-      http:
-        endpoint: 0.0.0.0:4318
-
-ingester:
-  lifecycler:
-    ring:
-      replication_factor: 1
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
 
 storage:
   trace:
@@ -474,81 +218,70 @@ storage:
     wal:
       path: /var/tempo/wal
     local:
-      path: /var/tempo/chunks
+      path: /var/tempo/blocks
+```
 
-querier:
-  max_search_bytes: 50000000
-  search:
-    max_pages: 2000
+Check the files against the pinned version before starting the stack:
 
-server:
-  http_listen_port: 3200
-  log_level: info
+```bash
+otelcol-contrib validate --config=otel-collector-config.yaml
+loki -verify-config -config.file=loki-config.yml
+tempo -config.verify=true -config.file=tempo-config.yml
 ```
 
 ---
 
 ## Java Application Instrumentation
 
-### Maven Dependencies
+### Dependencies
 
-> **Dependencies:** All OTel and Micrometer dependencies are managed by the Spring Boot 4 BOM.
-> See **25-maven.md** for the complete, version-managed dependency list.
-> **Never** pin versions for Spring-managed dependencies — let the BOM resolve them.
->
-> Key dependencies (no `<version>` tags needed):
-> - `micrometer-tracing-bridge-otel` — Micrometer ↔ OTel bridge (auto-configures OTel SDK)
-> - `opentelemetry-exporter-otlp` — OTLP gRPC/HTTP exporter
-> - `micrometer-registry-prometheus` — Prometheus metrics endpoint
->
-> **Do NOT add `opentelemetry-sdk` directly** — the bridge pulls it transitively and adding it
-> manually can cause version conflicts with Spring Boot's auto-configuration.
+The Spring Boot BOM manages the versions. Do not pin them, and do not add `opentelemetry-sdk` directly.
 
-### application.yml Configuration
+- Boot 3: `micrometer-tracing-bridge-otel`, `opentelemetry-exporter-otlp`, `micrometer-registry-prometheus`
+- Boot 4: `spring-boot-starter-opentelemetry`, `micrometer-registry-prometheus`
+
+### application.yml
+
+The endpoint property was renamed in Boot 4, and Boot 4 ignores the old name.
 
 ```yaml
-# Spring Boot Application Configuration with OpenTelemetry
-spring:
-  application:
-    name: java-application
-  
-  profiles:
-    active: dev
-  
-  data:
-    mongodb:
-      uri: mongodb://mongo:27017/app
-
+# Boot 3
 management:
-  # Actuator Endpoints — mandated set per CLAUDE.md
+  otlp:
+    tracing:
+      endpoint: http://otel-collector:4318/v1/traces
+```
+
+```yaml
+# Boot 4
+management:
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: http://otel-collector:4318/v1/traces
+```
+
+```yaml
+# Both
+management:
   endpoints:
     web:
       exposure:
         include: health,info,metrics,prometheus
-
-  # Metrics Export (Prometheus)
-  metrics:
-    export:
-      prometheus:
-        enabled: true
-
-  # OpenTelemetry Tracing — Spring Boot 4 / Micrometer correct path
-  otlp:
-    tracing:
-      endpoint: http://otel-collector:4317/v1/traces
   tracing:
     sampling:
-      probability: 1.0  # 100% sampling (dev), use 0.1 for prod
-
-logging:
-  level:
-    root: INFO
-    com.company: DEBUG
-  
-  # JSON Logging for Loki
-  pattern:
-    console: '{"time":"%d{yyyy-MM-dd HH:mm:ss}","level":"%p","thread":"%t","logger":"%c","message":"%m"}%n'
+      probability: 1.0  # dev and test. 0.1 in prod (24-profiles.md)
 ```
+
+The `OTEL_*` environment variables configure the OpenTelemetry Java agent. Do not rely on them with the Micrometer bridge.
+
+### Logs
+
+Boot does not send logs over OTLP by itself. Choose one path:
+
+- Write to stdout and let the platform collect it. This is the default. From Boot 3.4, `logging.structured.format.console: ecs` prints valid JSON. A hand-written JSON pattern breaks on the first quote in a message.
+- Add the OpenTelemetry Logback appender and set the OTLP logging endpoint: `management.otlp.logging.endpoint` on Boot 3.4 and later, `management.opentelemetry.logging.export.otlp.endpoint` on Boot 4. The Loki pipeline above receives nothing until this is done.
 
 ### Java Code with Instrumentation
 
@@ -603,7 +336,6 @@ public class UserService {
      */
     public UserResponse createUser(CreateUserRequest request) {
         // Trace ID automatically in logs and metrics
-        log.info("Creating user. email={}", request.email());
         
         // Create custom span for specific operation
         Span span = tracer.spanBuilder("email-validation")
@@ -640,124 +372,73 @@ public class UserService {
 apiVersion: 1
 
 datasources:
-  # Prometheus - Metrics
   - name: Prometheus
+    uid: prometheus
     type: prometheus
     url: http://prometheus:9090
-    access: proxy
     isDefault: true
-    jsonData:
-      timeInterval: 15s
 
-  # Loki - Logs
   - name: Loki
+    uid: loki
     type: loki
     url: http://loki:3100
-    access: proxy
-    jsonData:
-      derivedFields:
-        - name: trace_id
-          matcherRegex: 'trace_id=(\w+)'
-          url: 'http://tempo:3200/api/traces/$${__value.raw}'
-          datasourceName: Tempo
 
-  # Tempo - Traces
   - name: Tempo
+    uid: tempo
     type: tempo
     url: http://tempo:3200
-    access: proxy
     jsonData:
-      tracesToMetrics:
-        datasourceUid: prometheus_uid
-      tracesToLogs:
-        datasourceUid: loki_uid
-      serviceMap:
-        datasourceUid: prometheus_uid
+      tracesToLogsV2:
+        datasourceUid: loki
+        filterByTraceID: true
 ```
 
 ---
 
 ## Quick Start Commands
 
-### Start Full Stack
-
 ```bash
-# Build and start all services
-docker-compose up -d
-
-# Follow logs
-docker-compose logs -f app
-
-# Stop all services
-docker-compose down
-
-# Clean everything (including data)
-docker-compose down -v
+docker compose up -d
+docker compose logs -f app
+docker compose down        # add -v to delete the data too
 ```
 
-### Access Services
-
-```
-Application:      http://localhost:8080
-Grafana:          http://localhost:3000 (admin/admin)
-Prometheus:       http://localhost:9090
-Loki:             http://localhost:3100
-Tempo:            http://localhost:3200
-```
+Grafana is on port 3000, Prometheus on 9090, Loki on 3100, and Tempo on 3200.
 
 ---
 
-## Grafana Dashboard Queries
-
-### Metrics (Prometheus)
+## Queries
 
 ```promql
-# CPU Usage
-rate(jvm_memory_usage_bytes{type="heap"}[5m])
+# Heap in use
+sum(jvm_memory_used_bytes{area="heap"})
 
-# Request Rate
-rate(http_server_requests_seconds_count[5m])
+# Request rate
+sum(rate(http_server_requests_seconds_count[5m]))
 
-# Error Rate
-rate(http_server_requests_seconds_count{status=~"5.."}[5m])
+# Share of 5xx answers
+sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) / sum(rate(http_server_requests_seconds_count[5m]))
 
-# Response Time P95
-histogram_quantile(0.95, http_server_requests_seconds_bucket)
+# P95. Needs management.metrics.distribution.percentiles-histogram.http.server.requests: true
+histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket[5m])))
 ```
 
-### Logs (Loki)
-
-```
-# Application logs
-{service="java-app"} | json
-
-# Errors only
-{service="java-app"} | json | level="ERROR"
-
-# Specific user
-{service="java-app"} | json | user_id="123"
+```logql
+{service_name="java-application"} | severity_text="ERROR"
 ```
 
-### Traces (Tempo)
-
-```
-# All traces for java-app
-{service.name="java-application"}
-
-# Traces with errors
-{service.name="java-application", status="error"}
-
-# Slow traces (> 1s)
-{service.name="java-application", duration>1s}
+```traceql
+{ resource.service.name = "java-application" && status = error }
+{ resource.service.name = "java-application" && duration > 1s }
 ```
 
 ---
 
 ## Production Checklist
 
-- [ ] OpenTelemetry SDK configured
+- [ ] Tracing endpoint uses the property name of the project's Boot line
 - [ ] OTLP endpoint set to OTel Collector
-- [ ] Sampling configured appropriately (10-50% for prod)
+- [ ] Sampling is 0.1 in prod and is applied in one place only
 - [ ] Custom metrics implemented
 - [ ] Traces exported to Tempo
 - [ ] Logs aggregated in Loki

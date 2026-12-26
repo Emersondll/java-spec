@@ -66,6 +66,7 @@ Every error returned by the API MUST have exactly this JSON body:
 ### Server
 | `code` | Status | Situation |
 |---|---|---|
+| `DEPENDENCY_UNAVAILABLE` | 503 | A database, broker, or remote service is unavailable (`14-circuit-breaker.md`) |
 | `INTERNAL_ERROR` | 500 | Unexpected error — never leaks internal detail |
 
 ---
@@ -125,7 +126,7 @@ public record ErrorResponse(
 
 ## 4. Implementation — `GlobalExceptionHandler`
 
-Import `java.net.URI`, `java.time.Instant`, and `org.slf4j.MDC`. Import `NoResourceFoundException`, `NoHandlerFoundException`, `HttpRequestMethodNotSupportedException`, `HttpMediaTypeNotSupportedException`, `HttpMessageNotReadableException`, and `MethodArgumentTypeMismatchException` from Spring Web. Import `AccessDeniedException` from Spring Security and `MediaType` from Spring HTTP. The `Exception` handler stays last so those types keep their own status.
+Import `java.net.URI`, `java.time.Instant`, and `org.slf4j.MDC`. Import `NoResourceFoundException`, `NoHandlerFoundException`, `HttpRequestMethodNotSupportedException`, `HttpMediaTypeNotSupportedException`, `HttpMessageNotReadableException`, and `MethodArgumentTypeMismatchException` from Spring Web. Import `AccessDeniedException` and `AuthenticationException` from Spring Security, and `MediaType` and `ResponseEntity` from Spring HTTP. Every handler sets the media type through `problem(...)`. The `Exception` handler stays last so those types keep their own status.
 
 ```java
 /**
@@ -134,7 +135,6 @@ Import `java.net.URI`, `java.time.Instant`, and `org.slf4j.MDC`. Import `NoResou
  */
 @Slf4j
 @RestControllerAdvice
-@RequestMapping(produces = MediaType.APPLICATION_PROBLEM_JSON_VALUE)
 public class GlobalExceptionHandler {
 
     /**
@@ -145,13 +145,12 @@ public class GlobalExceptionHandler {
      * @return 400 with all invalid field messages concatenated
      */
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public ErrorResponse handleValidation(MethodArgumentNotValidException ex,
+    public ResponseEntity<ErrorResponse> handleValidation(MethodArgumentNotValidException ex,
                                           HttpServletRequest request) {
         String message = ex.getBindingResult().getFieldErrors().stream()
             .map(e -> e.getField() + ": " + e.getDefaultMessage())
             .collect(Collectors.joining("; "));
-        return ErrorResponse.of(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", message, request);
+        return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", message, request);
     }
 
     /**
@@ -162,10 +161,9 @@ public class GlobalExceptionHandler {
      * @return 404 with domain message
      */
     @ExceptionHandler(ResourceNotFoundException.class)
-    @ResponseStatus(HttpStatus.NOT_FOUND)
-    public ErrorResponse handleNotFound(ResourceNotFoundException ex,
+    public ResponseEntity<ErrorResponse> handleNotFound(ResourceNotFoundException ex,
                                         HttpServletRequest request) {
-        return ErrorResponse.of(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", ex.getMessage(), request);
+        return problem(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", ex.getMessage(), request);
     }
 
     /**
@@ -176,10 +174,9 @@ public class GlobalExceptionHandler {
      * @return 409 with domain message
      */
     @ExceptionHandler(ConflictException.class)
-    @ResponseStatus(HttpStatus.CONFLICT)
-    public ErrorResponse handleConflict(ConflictException ex,
+    public ResponseEntity<ErrorResponse> handleConflict(ConflictException ex,
                                         HttpServletRequest request) {
-        return ErrorResponse.of(HttpStatus.CONFLICT, "CONFLICT", ex.getMessage(), request);
+        return problem(HttpStatus.CONFLICT, "CONFLICT", ex.getMessage(), request);
     }
 
     /**
@@ -190,9 +187,8 @@ public class GlobalExceptionHandler {
      * @return 404 without an internal detail
      */
     @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
-    @ResponseStatus(HttpStatus.NOT_FOUND)
-    public ErrorResponse handleMissingRoute(HttpServletRequest request) {
-        return ErrorResponse.of(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "Resource not found", request);
+    public ResponseEntity<ErrorResponse> handleMissingRoute(HttpServletRequest request) {
+        return problem(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "Resource not found", request);
     }
 
     /**
@@ -200,9 +196,8 @@ public class GlobalExceptionHandler {
      * @return 405 when the verb is not mapped
      */
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
-    @ResponseStatus(HttpStatus.METHOD_NOT_ALLOWED)
-    public ErrorResponse handleMethod(HttpServletRequest request) {
-        return ErrorResponse.of(HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED",
+    public ResponseEntity<ErrorResponse> handleMethod(HttpServletRequest request) {
+        return problem(HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED",
             "HTTP method is not supported", request);
     }
 
@@ -211,9 +206,8 @@ public class GlobalExceptionHandler {
      * @return 415 when the content type is not accepted
      */
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
-    @ResponseStatus(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
-    public ErrorResponse handleMediaType(HttpServletRequest request) {
-        return ErrorResponse.of(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE",
+    public ResponseEntity<ErrorResponse> handleMediaType(HttpServletRequest request) {
+        return problem(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE",
             "Content type is not supported", request);
     }
 
@@ -224,9 +218,8 @@ public class GlobalExceptionHandler {
      * @return 400 with a generic validation message
      */
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public ErrorResponse handleUnreadable(HttpServletRequest request) {
-        return ErrorResponse.of(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Request body or parameter is invalid", request);
+    public ResponseEntity<ErrorResponse> handleUnreadable(HttpServletRequest request) {
+        return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Request body or parameter is invalid", request);
     }
 
     /**
@@ -234,9 +227,34 @@ public class GlobalExceptionHandler {
      * @return 403 when the caller is authenticated and not allowed
      */
     @ExceptionHandler(AccessDeniedException.class)
-    @ResponseStatus(HttpStatus.FORBIDDEN)
-    public ErrorResponse handleDenied(HttpServletRequest request) {
-        return ErrorResponse.of(HttpStatus.FORBIDDEN, "FORBIDDEN", "Access denied", request);
+    public ResponseEntity<ErrorResponse> handleDenied(HttpServletRequest request) {
+        return problem(HttpStatus.FORBIDDEN, "FORBIDDEN", "Access denied", request);
+    }
+
+    /**
+     * Rejected argument, such as a page size above the limit (`21-pagination.md`).
+     * The exception text is not returned, because a library may have written it.
+     *
+     * @param ex      rejected argument
+     * @param request current HTTP request
+     * @return 400 with a generic validation message
+     */
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ErrorResponse> handleIllegalArgument(IllegalArgumentException ex,
+                                                               HttpServletRequest request) {
+        log.warn("Rejected argument on {}", request.getRequestURI(), ex);
+        return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Request parameter is invalid", request);
+    }
+
+    /**
+     * Reached through the entry point in `18-security.md`.
+     *
+     * @param request current HTTP request
+     * @return 401 when credentials are missing or invalid
+     */
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<ErrorResponse> handleUnauthenticated(HttpServletRequest request) {
+        return problem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication is required", request);
     }
 
     /**
@@ -248,15 +266,21 @@ public class GlobalExceptionHandler {
      * @return 500 with a generic message
      */
     @ExceptionHandler(Exception.class)
-    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
-    public ErrorResponse handleUnexpected(Exception ex, HttpServletRequest request) {
+    public ResponseEntity<ErrorResponse> handleUnexpected(Exception ex, HttpServletRequest request) {
         log.error("Unexpected error on {}", request.getRequestURI(), ex);
-        return ErrorResponse.of(
+        return problem(
             HttpStatus.INTERNAL_SERVER_ERROR,
             "INTERNAL_ERROR",
             "An unexpected error occurred",
             request
         );
+    }
+
+    private static ResponseEntity<ErrorResponse> problem(HttpStatus status, String code,
+                                                         String detail, HttpServletRequest request) {
+        return ResponseEntity.status(status)
+            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+            .body(ErrorResponse.of(status, code, detail, request));
     }
 }
 ```
@@ -314,7 +338,3 @@ public class ConflictException extends RuntimeException {
 - [ ] Fallback handler (`Exception.class`) present, last, and logging server-side only
 - [ ] MDC `traceId` included in every error response
 - [ ] Unit tests on `GlobalExceptionHandler` covering every handler, including that a missing route is not a 500
-
----
-
-*Maintained by [Emerson Lima](https://github.com/Emersondll)*

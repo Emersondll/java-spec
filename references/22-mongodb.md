@@ -242,7 +242,3 @@ public class CreateOrderIndexesMigration {
 - [ ] `auto-index-creation: false` in `application-prod.yml`
 - [ ] Mongock migration created for indexes on collections with existing data
 - [ ] TTL indexes documented with expiration time in the field comment
-
----
-
-*Maintained by [Emerson Lima](https://github.com/Emersondll)*

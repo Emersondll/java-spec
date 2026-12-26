@@ -42,7 +42,7 @@ Only when the project already uses `spring-integration` or the user asks. Do not
 
 ## Spring Cloud past the BOM
 
-The BOM import is in `25-maven.md` and `26-gradle.md`. Config server, a discovery client, and a gateway are added only when that service is the config server, a client of one, or the BFF gateway. Do not add Eureka to a single service. OpenFeign stays on the BFF, as the index says.
+The BOM import is in `25-maven.md` and `26-gradle.md`. Config server, a discovery client, and a gateway are added only when that service is the config server, a client of one, or the BFF gateway. Do not add Eureka to a single service. OpenFeign stays on the BFF (`18-security.md`).
 
 ## Threads, pools, bulkhead, load balancing
 

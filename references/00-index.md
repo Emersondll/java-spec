@@ -12,7 +12,7 @@ This is the file list. The contract is `../SKILL.md`. Versions are only in `01-v
 | `../SKILL.md` | Rules, router, precedence |
 | `01-versions.md` | Java, Boot 3 and Boot 4, starters, JaCoCo, SpotBugs, image majors |
 | `02-rules.md` | One-page rules |
-| `03-conduct.md` | Conduct and the same map |
+| `03-conduct.md` | How to work |
 
 ## Workflows
 
@@ -23,6 +23,7 @@ This is the file list. The contract is `../SKILL.md`. Versions are only in `01-v
 | `workflows/run-tests.md` | Unit, slice, integration, e2e, coverage, mutation |
 | `workflows/refactor.md` | Behavior-preserving change |
 | `workflows/write-docs.md` | README, JavaDoc, runbooks |
+| `workflows/secrets.md` | Passwords, tokens, and keys: find, fix, keep, rotate |
 | `workflows/practices.md` | Choices that do not override a numbered reference |
 
 ## Topics
@@ -32,13 +33,12 @@ This is the file list. The contract is `../SKILL.md`. Versions are only in `01-v
 | `04-architecture.md` | Layered service, packaging, versioning |
 | `05-hexagonal.md` | Ports and adapters, only when the project already is hexagonal |
 | `06-quality.md` | Style, null-safety, Lombok, static analysis |
+| `07-java.md` | Records, sealed types, pattern matching, JavaDoc |
 | `08-testing.md` | Pyramid, JaCoCo, Testcontainers, PIT |
 | `09-performance.md` | N+1, cache, queries |
 | `10-observability.md` | Logs, metrics, traces |
 | `11-docker.md` | Image and Compose |
 | `12-otel.md` | Collector stack |
-| `07-java.md` | Records, sealed types, pattern matching, JavaDoc |
-| `39-refactor-checklist.md` | Tick list for a refactor |
 | `13-sync-async.md` | When a call blocks and when it is a message |
 | `14-circuit-breaker.md` | Resilience4j |
 | `15-imports.md` | Import order |
@@ -65,7 +65,8 @@ This is the file list. The contract is `../SKILL.md`. Versions are only in `01-v
 | `36-scenarios.md` | The operational scenarios |
 | `37-more-tests.md` | WireMock, Pact, ArchUnit, load |
 | `38-platform.md` | WebFlux, Batch, Integration, Helm, other CI, pools |
+| `39-refactor-checklist.md` | Tick list for a refactor |
 
-`scripts/audit_java.py` checks the mechanical rules.
+`scripts/audit_java.py` checks the mechanical rules. The `java-spec-engineer` agent applies this skill in any project (`../README.md`).
 
 Maintainer: Emerson Lima — https://github.com/Emersondll

@@ -25,7 +25,6 @@
  * and facilitate unit testing via mocking.
  * 
  * @author Emerson Lima
- * @version 1.0
  * @since 1.0.0
  * @see UserRepository for database operations
  * @see EmailService for email notifications
@@ -357,7 +356,7 @@ private LocalDateTime createdAt;
 
 Shared messages and shared data values belong in `common/util/AppConstants` (`32-logging.md`). A literal that only one type uses stays `private static final` on that type.
 
-Do not log an email, a name, or any other personal value. The samples below that mention an email are about the message text, not about printing the address. Log an id. See `32-logging.md`.
+Do not log an email, a name, or any other personal value. Log an id. See `32-logging.md`.
 
 String and numeric literals that appear more than once inside one type, and are not shared, become `private static final` constants.
 
@@ -366,37 +365,36 @@ String and numeric literals that appear more than once inside one type, and are 
 ```java
 // ✗ INCORRECT — repeated string literals
 public UserResponse findByEmail(String email) {
-    log.info("Finding user by email. email={}", email);
     return repository.findByEmail(email)
         .map(UserResponse::fromDomain)
         .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
 }
 
 public void deleteByEmail(String email) {
-    log.info("Deleting user by email. email={}", email);
     if (!repository.existsByEmail(email)) {
         throw new ResourceNotFoundException("User not found with email: " + email);
     }
     repository.deleteByEmail(email);
 }
 
-// ✓ CORRECT — constants for repeated strings
-private static final String USER_NOT_FOUND_BY_EMAIL = "User not found with email: ";
-private static final String LOG_EMAIL_PARAM = "email={}";
+// ✓ CORRECT — constants for repeated strings (log opaque id, never PII)
+private static final String USER_NOT_FOUND = "User not found: ";
+private static final String LOG_FIND_USER = "Finding user, userId={}";
+private static final String LOG_DELETE_USER = "Deleting user, userId={}";
 
-public UserResponse findByEmail(String email) {
-    log.info("Finding user by email. " + LOG_EMAIL_PARAM, email);
-    return repository.findByEmail(email)
+public UserResponse findById(String userId) {
+    log.info(LOG_FIND_USER, userId);
+    return repository.findById(userId)
         .map(UserResponse::fromDomain)
-        .orElseThrow(() -> new ResourceNotFoundException(USER_NOT_FOUND_BY_EMAIL + email));
+        .orElseThrow(() -> new ResourceNotFoundException(USER_NOT_FOUND + userId));
 }
 
-public void deleteByEmail(String email) {
-    log.info("Deleting user by email. " + LOG_EMAIL_PARAM, email);
-    if (!repository.existsByEmail(email)) {
-        throw new ResourceNotFoundException(USER_NOT_FOUND_BY_EMAIL + email);
+public void deleteById(String userId) {
+    log.info(LOG_DELETE_USER, userId);
+    if (!repository.existsById(userId)) {
+        throw new ResourceNotFoundException(USER_NOT_FOUND + userId);
     }
-    repository.deleteByEmail(email);
+    repository.deleteById(userId);
 }
 ```
 
@@ -419,9 +417,8 @@ if (page.getSize() > MAX_PAGE_SIZE) { throw new IllegalArgumentException("...");
 
 | Scope | Location | Example |
 |---|---|---|
-| Used in a single class | `private static final` in that class | Error messages, log params |
-| Shared across same package | Package-level utility class (`XxxConstants`) | Query field names, cache keys |
-| Shared across modules | `common/constants/` package | HTTP header names, event types |
+| Used in a single class | `private static final` in that class | Error messages, log templates |
+| Shared across two or more types | `common/util/AppConstants` (`Messages` / `Data`) — see `32-logging.md` | Shared log templates, HTTP header names, limits, paths |
 
 ### What MUST Be a Constant
 
@@ -680,7 +677,7 @@ public class User {
 
 ## Database — MongoDB or Relational (JPA)
 
-The spec supports **both** database paradigms. Detect from `pom.xml`:
+The spec supports **both** database paradigms. Detect from `pom.xml` or `build.gradle(.kts)`:
 - `spring-boot-starter-data-mongodb` → MongoDB project
 - `spring-boot-starter-data-jpa` → Relational project (PostgreSQL, MySQL)
 

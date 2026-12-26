@@ -224,7 +224,7 @@ public class UserService {
         user.updateProfile(request);
         User updated = repository.save(user);
         log.info("User profile updated and cache invalidated. userId={}", userId);
-        return UserResponse.from(updated);
+        return UserResponse.fromDomain(updated);
     }
 }
 ```
@@ -304,30 +304,10 @@ public class UserController {
 
 ## JVM Tuning
 
-```bash
-#!/bin/bash
-# application.sh - JVM launch script with performance tuning
-#
-# Flag reference:
-#   -server                              : enable server JIT optimizations
-#   -Xms / -Xmx                         : set initial and max heap (match to avoid resize pauses)
-#   -XX:+UseG1GC                         : G1 garbage collector (low latency)
-#   -XX:MaxGCPauseMillis                 : target GC pause time in ms
-#   -XX:InitiatingHeapOccupancyPercent   : start concurrent GC at this heap % (default 45)
-#   -XX:+ParallelRefProcEnabled          : process references in parallel during GC
-#   -XX:+ExitOnOutOfMemoryError          : terminate on OOM rather than hang
-#   -Dfile.encoding                      : enforce UTF-8 for file I/O
+Size the heap from the container limit, not with a fixed `-Xmx`. Do not change the collector or its pause target unless the user asks and a measurement supports it (`38-platform.md`).
 
-java -server \
-    -Xms512m \
-    -Xmx2048m \
-    -XX:+UseG1GC \
-    -XX:MaxGCPauseMillis=200 \
-    -XX:InitiatingHeapOccupancyPercent=35 \
-    -XX:+ParallelRefProcEnabled \
-    -XX:+ExitOnOutOfMemoryError \
-    -Dfile.encoding=UTF-8 \
-    -jar application.jar
+```bash
+java -XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -jar application.jar
 ```
 
 ## Performance Monitoring Metrics
@@ -376,11 +356,11 @@ public class UserMetricsService {
         try {
             User user = repository.findById(userId)
                 .orElseThrow(() -> {
-                    meterRegistry.counter("user.not_found", "userId", userId).increment();
+                    meterRegistry.counter("user.not_found").increment();
                     return new ResourceNotFoundException("User not found: " + userId);
                 });
             meterRegistry.counter("user.lookup.success").increment();
-            return UserResponse.from(user);
+            return UserResponse.fromDomain(user);
         } finally {
             sample.stop(Timer.builder("user.lookup.duration")
                 .description("Time to lookup user by ID")
@@ -403,11 +383,7 @@ public class UserMetricsService {
 - [ ] MongoDB connection pool configured via URI parameters (`maxPoolSize`, `minPoolSize`)
 - [ ] Cache strategy defined: what is cached, TTL, and invalidation trigger
 - [ ] Query response time < 200ms p95
-- [ ] JVM heap sized appropriately (`-Xms` matches `-Xmx` to avoid resize pauses)
-- [ ] GC pause target < 200ms (`-XX:MaxGCPauseMillis=200`)
+- [ ] JVM heap follows the container limit (`-XX:MaxRAMPercentage`), no fixed `-Xmx`
+- [ ] No user id or request id used as a metric tag
 - [ ] Custom Micrometer metrics implemented for critical paths
 - [ ] Performance tested with load testing (JMeter, Gatling, or k6)
-
----
-
-*Maintained by [Emerson Lima](https://github.com/Emersondll)*

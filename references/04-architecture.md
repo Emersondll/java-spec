@@ -242,7 +242,7 @@ public interface UserRepository extends MongoRepository<User, String> {
      * @param createdAfter UTC instant threshold
      * @return List of matching users, empty list if none found
      */
-    List<User> findByStatusAndCreatedAfter(UserStatus status, Instant createdAfter);
+    List<User> findByStatusAndCreatedAtAfter(UserStatus status, Instant createdAfter);
 
     /**
      * Check if email exists without loading full entity.
@@ -461,7 +461,7 @@ Sampling is 1.0 in the dev and test profiles and 0.1 in prod. The base file does
 - [ ] HTTP status codes correct (201 for POST, 204 for DELETE, etc.)
 - [ ] Input validation via @Valid and custom validators
 - [ ] Logging at appropriate levels (info, warn, error)
-- [ ] IDs are `String` (MongoDB) — never `Long`
+- [ ] IDs match the database: `String` for MongoDB, `Long` for JPA
 - [ ] Timestamps are `Instant` — never `LocalDateTime`
 - [ ] List endpoints return `PageResponse<T>` — never Spring's `Page<T>` directly
 - [ ] Error codes match 19-errors.md (`VALIDATION_ERROR`, `INTERNAL_ERROR`, etc.)

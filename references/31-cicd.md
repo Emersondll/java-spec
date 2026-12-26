@@ -14,7 +14,8 @@
 - **NEVER** put plain secrets in `application.yml` directly — always use `${ENV_VAR}` syntax
 - **NEVER** print or log secrets — not even masked versions in dev logs
 - All credentials are rotated immediately on suspected exposure — zero tolerance
-- Secrets live in Vault; environment-specific values injected via Kubernetes Secrets or ArgoCD
+- Secrets live in the store the project already uses: Vault, a cloud secret manager, or Kubernetes Secrets
+- What to do when one is found in the code: `workflows/secrets.md`
 
 ---
 
@@ -29,22 +30,11 @@ RABBITMQ_HOST=localhost
 RABBITMQ_USER=guest
 RABBITMQ_PASSWORD=guest
 GATEWAY_TOKEN=local-dev-gateway-token
-JWT_SECRET=local-dev-jwt-secret-min-32-chars
 ```
 
-### `.gitignore` mandatory entries
+Commit an `.env.example` with the same names and no values.
 
-```gitignore
-# Secrets — never committed
-.env
-.env.local
-.env.*.local
-*.env
-
-# Secrets files
-secrets/
-vault-token
-```
+The `.gitignore` entries are in `30-git.md`.
 
 ### Loading `.env` in Spring Boot locally
 
@@ -54,8 +44,6 @@ spring:
   config:
     import: optional:file:.env[.properties]
 ```
-
-> Alternatively, add the `spring-dotenv` library (`me.paulschwarz:spring-dotenv`) for native `.env` support.
 
 ---
 
@@ -74,9 +62,6 @@ security:
   gateway:
     token: ${GATEWAY_TOKEN}           # Required — no default
 
-jwt:
-  secret: ${JWT_SECRET}               # Required — no default
-
 # WRONG — never do this
 spring:
   data:
@@ -84,7 +69,9 @@ spring:
       uri: mongodb://user:password@prod-host:27017/db   # FORBIDDEN
 ```
 
-**Rule:** If a key has no `${ENV_VAR}` reference in `application-prod.yml`, it must not exist there at all. Missing variables fail fast at startup (see `24-profiles.md` fail-fast bean).
+**Rule:** If a key has no `${ENV_VAR}` reference in `application-prod.yml`, it must not exist there at all. A missing or blank variable stops the startup (`24-profiles.md`, section 7).
+
+There is no `JWT_SECRET` here on purpose. A service validates a JWT with the issuer's public key (`35-identity.md`).
 
 ---
 
@@ -96,10 +83,9 @@ spring:
 name: CI
 
 on:
-  push:
-    branches: [ main ]
   pull_request:
     branches: [ main ]
+  workflow_call:            # cd.yml runs this same file on main and on tags
 
 env:
   JAVA_VERSION: '25' # match pom.xml java.version
@@ -110,18 +96,12 @@ jobs:
     name: Build, Test & Coverage
     runs-on: ubuntu-latest
 
-    # For MongoDB projects:
-    services:
-      mongodb:
-        image: mongo:MONGO_MAJOR
-        ports:
-          - 27017:27017
-    # For JPA/PostgreSQL projects, remove the mongodb service above and use TestContainers
-    # in the test code itself (@DynamicPropertySource) — no separate services: block needed.
-
+    # Testcontainers starts the database and the broker. No services: block is needed.
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # the leak scan reads the whole history
 
       - name: Set up Java ${{ env.JAVA_VERSION }}
         uses: actions/setup-java@v4
@@ -133,9 +113,7 @@ jobs:
       - name: Build and verify
         run: ./mvnw verify
         env:
-          MONGODB_URI: mongodb://localhost:27017/test
           GATEWAY_TOKEN: ci-gateway-token
-          JWT_SECRET: ci-jwt-secret-for-testing-only-32-chars
 
       - name: Upload JaCoCo report
         uses: actions/upload-artifact@v4
@@ -179,12 +157,19 @@ on:
   push:
     branches: [ main ]
     tags: [ 'v*.*.*' ]
+    paths-ignore: [ 'infra/k8s/**' ]   # a tag bump must not build a new image
 
 jobs:
+  build-and-test:
+    uses: ./.github/workflows/ci.yml
+
   docker-build-push:
     name: Build & Push Docker Image
     runs-on: ubuntu-latest
     needs: [ build-and-test ]    # Only runs if CI passed
+    permissions:
+      contents: write
+      pull-requests: write
 
     steps:
       - uses: actions/checkout@v4
@@ -206,9 +191,27 @@ jobs:
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}}
-            type=sha,prefix=sha-
+            type=sha,format=long,prefix=sha-
 
-      - name: Build and push
+      - name: Build for the scan
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          load: true
+          tags: emersondll/user-service:scan
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Replace TRIVY_ACTION_SHA with the full commit SHA of a release. A branch or tag can be moved.
+      - name: Scan image for vulnerabilities
+        uses: aquasecurity/trivy-action@TRIVY_ACTION_SHA
+        with:
+          image-ref: emersondll/user-service:scan
+          format: 'table'
+          exit-code: '1'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Push
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -216,62 +219,28 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
 
-      - name: Scan image for vulnerabilities
-        uses: aquasecurity/trivy-action@master
-        with:
-          image-ref: emersondll/user-service:${{ github.sha }}
-          format: 'table'
-          exit-code: '1'
-          severity: 'CRITICAL,HIGH'
-
-      - name: Update image tag in GitOps repo
+      - name: Open the deploy pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: sha-${{ github.sha }}
         run: |
-          sed -i "s|newTag:.*|newTag: ${{ github.sha }}|" \
-            infra/k8s/overlays/prod/kustomization.yaml
-          git config user.email "ci@github.com"
-          git config user.name "GitHub Actions"
-          git add infra/k8s/overlays/prod/kustomization.yaml
-          git commit -m "chore(deploy): update user-service to ${{ github.sha }}"
-          git push
+          sed -i "s|newTag:.*|newTag: ${TAG}|" infra/k8s/overlays/prod/kustomization.yaml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "deploy/${TAG}"
+          git commit -am "chore: deploy user-service ${TAG}"
+          git push -u origin "deploy/${TAG}"
+          gh pr create --base main --title "chore: deploy user-service ${TAG}" --body "Updates the production image tag."
 ```
+
+The pipeline does not push to `main` (`30-git.md`). Merging the pull request is the deploy decision. The repository must allow GitHub Actions to create pull requests. A pull request opened with `github.token` does not start other workflows, so when `main` requires the CI check, open it with a GitHub App token.
 
 ---
 
-## 6. Dockerfile — Multi-Stage Build
+## 6. Docker image
 
-```dockerfile
-# Build stage. JAVA_MAJOR matches pom.xml java.version.
-ARG JAVA_MAJOR=25
-FROM eclipse-temurin:${JAVA_MAJOR}-jdk AS builder
-WORKDIR /app
-COPY .mvn .mvn
-COPY mvnw pom.xml ./
-RUN chmod +x mvnw && ./mvnw -q dependency:go-offline
-COPY src ./src
-RUN ./mvnw -q package -DskipTests
-
-# Runtime stage. Repeat ARG so the second FROM sees it.
-ARG JAVA_MAJOR=25
-FROM eclipse-temurin:${JAVA_MAJOR}-jre AS runtime
-WORKDIR /app
-
-COPY --from=builder /app/target/*.jar app.jar
-RUN groupadd --system appgroup && useradd --system --gid appgroup appuser \
-    && chown appuser:appgroup app.jar
-USER appuser
-
-EXPOSE 8080
-
-ENTRYPOINT ["java", \
-    "-server", \
-    "-XX:+UseG1GC", \
-    "-XX:MaxGCPauseMillis=200", \
-    "-XX:+ExitOnOutOfMemoryError", \
-    "-Dfile.encoding=UTF-8", \
-    "-jar", "app.jar"]
-```
+The Dockerfile is in `11-docker.md`.
 
 **Rules:**
 - Always run as a non-root user
@@ -299,47 +268,45 @@ Add to `pom.xml` (version managed by Spring Cloud BOM — see `25-maven.md`):
     <groupId>org.springframework.cloud</groupId>
     <artifactId>spring-cloud-starter-vault-config</artifactId>
 </dependency>
-<!-- Required to enable bootstrap context in Spring Boot 4 -->
-<dependency>
-    <groupId>org.springframework.cloud</groupId>
-    <artifactId>spring-cloud-starter-bootstrap</artifactId>
-</dependency>
 ```
 
 ```yaml
-# bootstrap.yml (loaded before application context — requires spring-cloud-starter-bootstrap)
+# application-prod.yml — no bootstrap.yml and no bootstrap starter
 spring:
+  config:
+    import: vault://
   cloud:
     vault:
-      host: ${VAULT_HOST:vault}
-      port: ${VAULT_PORT:8200}
-      scheme: https
+      uri: ${VAULT_URI}
       authentication: KUBERNETES      # Uses K8s service account token
       kubernetes:
-        role: ${VAULT_ROLE:user-service}
+        role: user-service
         kubernetes-path: kubernetes
       kv:
         enabled: true
         backend: secret
-        application-name: user-service
+        application-name: microservices/user-service
 ```
 
 ### Vault secret path convention
 
 ```
-secret/
-  microservices/
-    <service-name>/
-      mongodb-uri
-      rabbitmq-password
-      jwt-secret
-      gateway-token
+secret/microservices/<service-name>
+  MONGODB_URI
+  RABBITMQ_PASSWORD
+  GATEWAY_TOKEN
 ```
+
+One secret per service. Each key has the exact name of its placeholder, because `${GATEWAY_TOKEN}` does not find a key called `gateway-token`.
 
 ### Vault policy per service (HCL)
 
 ```hcl
 # policy: user-service
+path "secret/data/microservices/user-service" {
+  capabilities = ["read"]
+}
+# profile-specific values, such as microservices/user-service/prod
 path "secret/data/microservices/user-service/*" {
   capabilities = ["read"]
 }
@@ -377,7 +344,6 @@ type: Opaque
 stringData:
   MONGODB_URI: "placeholder"        # Replaced by CI/CD pipeline at deploy time
   GATEWAY_TOKEN: "placeholder"
-  JWT_SECRET: "placeholder"
 ```
 
 ### Reference in Deployment
@@ -498,11 +464,11 @@ spec:
        ↓
 2. GitHub Actions: ./mvnw verify (tests + JaCoCo gate)
        ↓
-3. GitHub Actions: docker build + push → registry:sha-abc123
+3. GitHub Actions: docker build, then Trivy scan (stops on CRITICAL/HIGH)
        ↓
-4. GitHub Actions: Trivy vulnerability scan (fails on CRITICAL/HIGH)
+4. GitHub Actions: push → registry:sha-<commit>
        ↓
-5. GitHub Actions: update newTag in infra/k8s/overlays/prod/kustomization.yaml → commit
+5. GitHub Actions: opens a pull request that updates newTag in the prod overlay; a person merges it
        ↓
 6. ArgoCD detects Git change (polling or webhook)
        ↓
@@ -540,7 +506,6 @@ data:
   SERVER_PORT: "8080"
   MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,info,metrics,prometheus"
   MANAGEMENT_TRACING_SAMPLING_PROBABILITY: "0.1"
-  SPRING_JACKSON_DESERIALIZATION_FAIL_ON_NULL_FOR_PRIMITIVES: "false"
 ```
 
 **Rule:** ConfigMap = non-sensitive configuration. Secret = passwords, tokens, connection strings with credentials.
@@ -572,7 +537,7 @@ kubeseal --format=yaml --cert=pub-cert.pem \
 - [ ] No credentials in `application.yml`, `application-*.yml`, or `pom.xml`
 - [ ] GitHub branch protection enabled on `main` (require PR + CI pass)
 - [ ] GitHub Secrets configured: `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `SONAR_TOKEN`, `KUBE_CONFIG`
-- [ ] `gitleaks` step present in CI to fail on secret leaks
+- [ ] `gitleaks` step present in CI, with `fetch-depth: 0`, to fail on secret leaks
 - [ ] Secret scanning enabled in GitHub Advanced Security settings
 
 ### CI/CD level
@@ -616,7 +581,3 @@ kubeseal --format=yaml --cert=pub-cert.pem \
 | `24-profiles.md` | Spring profiles loaded at runtime; secrets injected via env vars described here |
 | `18-security.md` | Trust boundary and `GatewayAuthFilter` — `GATEWAY_TOKEN` secret managed here |
 | `22-mongodb.md` | `auto-index-creation: false` in prod — indexes via Mongock, not startup |
-
----
-
-*Maintained by [Emerson Lima](https://github.com/Emersondll)*

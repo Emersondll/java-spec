@@ -62,7 +62,7 @@ Client                          Server                        MongoDB
 @Document(collection = "idempotency_keys")
 public class IdempotencyKey {
 
-    /** The client-supplied Idempotency-Key header value — used as document _id. */
+    /** Caller id plus the Idempotency-Key header, so one caller cannot replay another caller's response. */
     @Id
     private String key;
 
@@ -78,8 +78,8 @@ public class IdempotencyKey {
     /** Name of the service that owns this key (e.g., "payment-service"). */
     private String serviceName;
 
-    /** TTL field — MongoDB removes this document 24 hours after creation. */
-    @Indexed(expireAfterSeconds = 86400)
+    /** Expiry instant, creation plus 24 hours. MongoDB removes the document once it passes. */
+    @Indexed(expireAfterSeconds = 0)
     private Instant expiresAt;
 
     /** Timestamp when this key was first processed. */
@@ -141,15 +141,19 @@ public class IdempotencyFilter extends OncePerRequestFilter {
     private static final String IDEMPOTENCY_HEADER = "Idempotency-Key";
 
     private final IdempotencyKeyRepository repository;
+    private final ObjectMapper objectMapper;
     private final String serviceName;
 
     /**
      * @param repository  MongoDB repository for idempotency key storage
+     * @param objectMapper Boot-managed mapper (package per Boot line, see 01-versions.md)
      * @param serviceName service name injected from {@code spring.application.name}
      */
     public IdempotencyFilter(IdempotencyKeyRepository repository,
+                             ObjectMapper objectMapper,
                              @Value("${spring.application.name}") String serviceName) {
         this.repository = repository;
+        this.objectMapper = objectMapper;
         this.serviceName = serviceName;
     }
 
@@ -158,12 +162,14 @@ public class IdempotencyFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
         String key = request.getHeader(IDEMPOTENCY_HEADER);
-        if (key == null || !isMutationMethod(request.getMethod())) {
+        Principal caller = request.getUserPrincipal();
+        if (key == null || caller == null || !isMutationMethod(request.getMethod())) {
             chain.doFilter(request, response);
             return;
         }
 
-        Optional<IdempotencyKey> existing = repository.findById(key);
+        String scopedKey = caller.getName() + ":" + key;
+        Optional<IdempotencyKey> existing = repository.findById(scopedKey);
         if (existing.isPresent()) {
             replayResponse(existing.get(), request, response);
             return;
@@ -175,7 +181,9 @@ public class IdempotencyFilter extends OncePerRequestFilter {
         ContentCachingResponseWrapper wrappedResponse = new ContentCachingResponseWrapper(response);
         chain.doFilter(cachedRequest, wrappedResponse);
 
-        storeResult(key, requestHash, wrappedResponse);
+        if (wrappedResponse.getStatus() < 500) {
+            storeResult(scopedKey, requestHash, wrappedResponse);
+        }
         wrappedResponse.copyBodyToResponse();
     }
 
@@ -197,10 +205,10 @@ public class IdempotencyFilter extends OncePerRequestFilter {
         if (!existing.getRequestHash().equals(incomingHash)) {
             log.warn("Idempotency-Key reused with different body: key={}", existing.getKey());
             response.setStatus(HttpStatus.UNPROCESSABLE_ENTITY.value());
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            response.getWriter().write(
-                "{\"status\":422,\"code\":\"IDEMPOTENCY_KEY_CONFLICT\"," +
-                "\"message\":\"Idempotency-Key already used with a different request body\"}");
+            response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+            objectMapper.writeValue(response.getWriter(), ErrorResponse.of(
+                HttpStatus.UNPROCESSABLE_ENTITY, "IDEMPOTENCY_KEY_CONFLICT",
+                "Idempotency-Key already used with a different request body", request));
             return;
         }
 
@@ -254,13 +262,74 @@ public class IdempotencyFilter extends OncePerRequestFilter {
 }
 ```
 
+The filter reads the body to hash it, and the controller must still be able to read it. The wrapper keeps a copy:
+
+```java
+/**
+ * Request whose body can be read more than once.
+ *
+ * @author Emerson Lima
+ */
+final class CachedBodyHttpServletRequest extends HttpServletRequestWrapper {
+
+    private final byte[] body;
+
+    /**
+     * @param request original request, whose body is read here
+     * @throws IOException if the body cannot be read
+     */
+    CachedBodyHttpServletRequest(HttpServletRequest request) throws IOException {
+        super(request);
+        this.body = request.getInputStream().readAllBytes();
+    }
+
+    byte[] getBody() {
+        return body;
+    }
+
+    @Override
+    public ServletInputStream getInputStream() {
+        ByteArrayInputStream source = new ByteArrayInputStream(body);
+        return new ServletInputStream() {
+            @Override
+            public int read() {
+                return source.read();
+            }
+
+            @Override
+            public boolean isFinished() {
+                return source.available() == 0;
+            }
+
+            @Override
+            public boolean isReady() {
+                return true;
+            }
+
+            @Override
+            public void setReadListener(ReadListener listener) {
+                throw new UnsupportedOperationException("Blocking reads only");
+            }
+        };
+    }
+
+    @Override
+    public BufferedReader getReader() {
+        return new BufferedReader(new InputStreamReader(getInputStream(), StandardCharsets.UTF_8));
+    }
+}
+```
+
 ---
 
 ## 6. Register Filter in `SecurityConfig`
 
-The `IdempotencyFilter` must run **before** the authentication filter so it can replay responses even for unauthenticated duplicates (e.g., retry storms before token validation).
+The `IdempotencyFilter` runs **after** `AuthorizationFilter`. A stored response is returned only to a caller who is authenticated and allowed, and the key is scoped to that caller. Running it earlier would hand a stored response to anyone who knows the key.
+
+This filter covers a retry that arrives after the first response. Two simultaneous requests with the same key can both miss the lookup, so a charge also needs a unique constraint on the business operation.
 
 ```java
+// Keep the exceptionHandling block from 18-security.md. It is omitted here.
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
@@ -284,8 +353,8 @@ public class SecurityConfig {
                                  "/openapi.yaml", "/swagger-ui/**", "/swagger-ui.html")
                     .permitAll()
                 .anyRequest().authenticated())
-            .addFilterBefore(idempotencyFilter, UsernamePasswordAuthenticationFilter.class)
-            .addFilterBefore(gatewayAuthFilter, IdempotencyFilter.class);
+            .addFilterBefore(gatewayAuthFilter, UsernamePasswordAuthenticationFilter.class)
+            .addFilterAfter(idempotencyFilter, AuthorizationFilter.class);
         return http.build();
     }
 }
@@ -363,13 +432,13 @@ responses:
   '422':
     description: Idempotency-Key reused with a different request body
     content:
-      application/json:
+      application/problem+json:
         schema:
           $ref: '#/components/schemas/ErrorResponse'
         example:
           status: 422
           code: IDEMPOTENCY_KEY_CONFLICT
-          message: "Idempotency-Key already used with a different request body"
+          detail: "Idempotency-Key already used with a different request body"
 ```
 
 ---
@@ -377,7 +446,7 @@ responses:
 ## 9. Error Responses
 
 > Error codes follow the standard in `19-errors.md`. `IDEMPOTENCY_KEY_CONFLICT` is an extension specific to this pattern.
-> Note: the `replayResponse` method in `IdempotencyFilter` writes the 422 body directly (bypassing `GlobalExceptionHandler`) because the filter runs before the servlet dispatcher. The body must still be the RFC 9457 `ErrorResponse` from `19-errors.md`: `type`, `title`, `status`, `detail`, `instance`, `code`, `timestamp`, and `traceId`, with `Content-Type: application/problem+json`.
+> Note: the `replayResponse` method in `IdempotencyFilter` writes the 422 body directly (bypassing `GlobalExceptionHandler`) because the filter runs before the servlet dispatcher. The body is still the RFC 9457 `ErrorResponse` from `19-errors.md`: `type`, `title`, `status`, `detail`, `instance`, `code`, `timestamp`, and `traceId`, with `Content-Type: application/problem+json`.
 
 | Situation | Status | `code` |
 |---|---|---|
@@ -390,7 +459,7 @@ responses:
 ## 10. Per-Endpoint Checklist
 
 - [ ] `Idempotency-Key` header declared in `openapi.yaml` for all financial/order POST/PATCH endpoints
-- [ ] `IdempotencyFilter` added to `SecurityConfig` before `UsernamePasswordAuthenticationFilter`
+- [ ] `IdempotencyFilter` added to `SecurityConfig` after `AuthorizationFilter`
 - [ ] `idempotency_keys` TTL index created via Mongock migration (order `003` or higher)
 - [ ] `requestHash` (SHA-256 of body) stored and compared on replay
 - [ ] 422 response with `IDEMPOTENCY_KEY_CONFLICT` code returned on body mismatch
@@ -408,7 +477,3 @@ responses:
 | `22-mongodb.md` | TTL index pattern used in the Mongock migration (Section 7) |
 | `18-security.md` | `GatewayAuthFilter` registration order relative to `IdempotencyFilter` |
 | `25-maven.md` | `*Filter` JaCoCo exclusion pattern |
-
----
-
-*Maintained by [Emerson Lima](https://github.com/Emersondll)*

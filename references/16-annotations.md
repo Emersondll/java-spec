@@ -47,6 +47,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
 }
 ```
 
+```java
 /**
  * Custom repository implementation.
  * MANDATORY: @Repository annotation required
@@ -161,7 +162,6 @@ public class UserService {
     public UserResponse createUser(CreateUserRequest request) {
         Objects.requireNonNull(request, "Request cannot be null");
         
-        log.info("Creating user. email={}", request.email());
         
         // Validation
         validateEmailNotExists(request.email());
@@ -299,7 +299,6 @@ public class UserController {
     public ResponseEntity<UserResponse> createUser(
         @Valid @RequestBody CreateUserRequest request
     ) {
-        log.info("POST /api/v1/users - Creating user. email={}", request.email());
         
         UserResponse created = userService.createUser(request);
         
@@ -326,7 +325,6 @@ public class UserController {
      */
     @GetMapping("/{id}")
     public ResponseEntity<UserResponse> getUserById(@PathVariable String id) {
-        log.info("GET /api/v1/users/{} - Retrieving user. id={}", id, id);
         
         UserResponse user = userService.findUserById(id);
         
@@ -633,7 +631,7 @@ public class UserService {
 ```java
 // WRONG: @Controller returns view names
 @Controller
-@RequestMapping("/api/users")
+@RequestMapping("/api/v1/users")
 public class UserController {
     @GetMapping
     public String getUser() {
@@ -643,7 +641,7 @@ public class UserController {
 
 // CORRECT: @RestController returns JSON
 @RestController
-@RequestMapping("/api/users")
+@RequestMapping("/api/v1/users")
 public class UserController {
     @GetMapping
     public UserResponse getUser() {

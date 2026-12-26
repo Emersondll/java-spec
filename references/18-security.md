@@ -51,6 +51,9 @@ public class GatewayAuthFilter extends OncePerRequestFilter {
     private final byte[] expectedToken;
 
     public GatewayAuthFilter(@Value("${security.gateway.token}") final String gatewayToken) {
+        if (gatewayToken.isBlank()) {
+            throw new IllegalStateException("security.gateway.token must not be blank");
+        }
         this.expectedToken = gatewayToken.getBytes(StandardCharsets.UTF_8);
     }
 
@@ -75,6 +78,8 @@ public class GatewayAuthFilter extends OncePerRequestFilter {
 }
 ```
 
+The blank check matters. With `GATEWAY_TOKEN=` set but empty, the placeholder resolves, and a request with an empty `X-Internal-Token` header would match.
+
 ### Reference config
 
 ```java
@@ -83,9 +88,12 @@ public class GatewayAuthFilter extends OncePerRequestFilter {
 public class SecurityConfig {
 
     private final GatewayAuthFilter gatewayAuthFilter;
+    private final HandlerExceptionResolver exceptionResolver;
 
-    public SecurityConfig(final GatewayAuthFilter gatewayAuthFilter) {
+    public SecurityConfig(final GatewayAuthFilter gatewayAuthFilter,
+                          @Qualifier("handlerExceptionResolver") final HandlerExceptionResolver exceptionResolver) {
         this.gatewayAuthFilter = gatewayAuthFilter;
+        this.exceptionResolver = exceptionResolver;
     }
 
     @Bean
@@ -98,11 +106,16 @@ public class SecurityConfig {
                                  "/openapi.yaml", "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**")
                     .permitAll()
                 .anyRequest().authenticated())
+            .exceptionHandling(e -> e
+                .authenticationEntryPoint((req, res, ex) -> exceptionResolver.resolveException(req, res, null, ex))
+                .accessDeniedHandler((req, res, ex) -> exceptionResolver.resolveException(req, res, null, ex)))
             .addFilterBefore(gatewayAuthFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
 }
 ```
+
+Without `exceptionHandling`, a stateless chain with no login mechanism answers 403 to a missing token. The resolver sends both failures to `GlobalExceptionHandler`, so the caller gets 401 or 403 with the `19-errors.md` body.
 
 ### Required property (env-driven, no insecure default in prod)
 
@@ -127,8 +140,9 @@ The BFF / gateway MUST:
 - Validate the JWT on every non-public request (stateless, `anyRequest().authenticated()`,
   public only for `/auth/**`, docs, `/actuator/health`).
 - Propagate the trust boundary to downstream via a Feign `RequestInterceptor`:
-  attach `X-Internal-Token` on **every** call, plus `X-User-Id` and `X-User-Role`
-  derived from the authenticated principal. The token value MUST match the
+  attach `X-Internal-Token` on every call to an **internal** service, plus `X-User-Id` and
+  `X-User-Role` derived from the authenticated principal. Register the interceptor per
+  internal client, not as a global bean, or a partner receives the token. The token value MUST match the
   downstream `security.gateway.token`.
 - Enforce a **strict CORS allowlist** (`security.cors.allowed-origins`). Never use
   `*` together with `allowCredentials(true)`.
@@ -165,8 +179,7 @@ The BFF / gateway MUST:
 ## 5. Sensitive Data & Logging (MUST)
 
 - **Never log** passwords, tokens, full card data, CPF, or raw secrets.
-- Mask PII (e-mail, phone) before logging — use a `util/LogSanitizer`
-  (e.g. `john@test.com` → `j***@test.com`).
+- Prefer logging an opaque identifier (`userId`, `orderId`) rather than PII (`32-logging.md`). Only mask PII with a `util/LogSanitizer` (e.g. `john@test.com` → `j***@test.com`) when an existing log contract requires it.
 - The fallback `500` handler MUST return a **generic** message
   (`"An unexpected error occurred"`); stack traces and internal messages are logged
   server-side only, never returned to the client.
@@ -190,11 +203,11 @@ The BFF / gateway MUST:
 
 ## 7. Secrets Management (MUST)
 
-- All secrets come from environment variables / a secrets manager — never hardcoded.
-- Local defaults are for development only and MUST be overridden in production
-  (`GATEWAY_TOKEN`, broker/DB credentials, JWT keys). Prefer fail-fast when a
-  required secret is missing in production.
-- Keep `.env` files git-ignored.
+Follow `workflows/secrets.md`: how to find a secret, what to do with it, how to keep each kind of key, and when to rotate. In short:
+
+- A secret comes from the environment or a secrets manager, never from the code.
+- No default outside the dev and test profiles. A missing or blank value stops the startup.
+- A value that reached a commit is leaked. Removing the line is not enough. It must be replaced at its provider.
 
 ---
 
@@ -209,7 +222,7 @@ The BFF / gateway MUST:
 
 ## 9. Dependencies (MUST)
 
-- Run OWASP Dependency-Check (or equivalent) in CI; keep Spring Boot on the latest
+- Scan dependencies in CI. The Trivy step in `31-cicd.md` covers the libraries in the image; keep Spring Boot on the latest
   patch of the supported minor line.
 - Do not add a dependency without a clear justification (prefer the platform's
   native capabilities).
@@ -223,16 +236,16 @@ The BFF / gateway MUST:
 - [ ] Identity headers honoured only with a valid `X-Internal-Token` (constant-time compare)
 - [ ] Actuator limited to `health,info,metrics,prometheus`; metrics/prometheus authenticated
 - [ ] `@Valid` on all controller inputs; no string-concatenated queries
-- [ ] PII masked in logs; no secrets logged; generic `500` body
+- [ ] No PII and no secrets in logs; generic `500` body
 - [ ] Ownership (IDOR) and role checks enforced where applicable
 - [ ] Privilege fields (role/status/rating/amount) server-controlled, ignored on input
-- [ ] Secrets env-driven; production overrides documented; `.env` git-ignored
+- [ ] `workflows/secrets.md` checklist met
 - [ ] `GatewayAuthFilter` covered by a unit test (filter logic is not coverage-excluded)
 - [ ] `./mvnw verify` or `./gradlew check` green; JaCoCo gate met
 
 ### BFF additionally
 
-- [ ] Feign interceptor sends `X-Internal-Token` + `X-User-Id`/`X-User-Role` on every call
+- [ ] Feign interceptor sends `X-Internal-Token` + `X-User-Id`/`X-User-Role` to internal services only, never to a partner
 - [ ] Strict CORS allowlist (no `*` with credentials)
 - [ ] Security headers (HSTS, frame-deny, content-type, referrer, CSP)
 - [ ] Rate limiter on `/**/auth/**`
@@ -241,12 +254,4 @@ The BFF / gateway MUST:
 
 ## Coverage Note
 
-`*Config` classes are JaCoCo-excluded, so `SecurityConfig` does not need coverage.
-The `security` package filters (`GatewayAuthFilter`, rate limiter) are **not**
-excluded on downstream services and MUST have unit tests. On the BFF the whole
-`security` package is coverage-excluded, but the rate limiter SHOULD still be
-unit-tested for correctness.
-
----
-
-*Maintained by [Emerson Lima](https://github.com/Emersondll)*
+`*Config` and `*Filter` classes are outside the JaCoCo ratio (`25-maven.md`). `GatewayAuthFilter` and a rate limiter still get unit tests: valid token, wrong token, missing token, and blank configuration.

@@ -5,7 +5,7 @@
 > Mandatory profile convention for all microservices.
 > Configuration separation by environment is required — never mix production credentials into the base `application.yml`.
 
-> **Detection:** Check `pom.xml` to determine database type:
+> **Detection:** Check `pom.xml` or `build.gradle(.kts)` to determine database type:
 > - `spring-boot-starter-data-mongodb` → use MongoDB configuration blocks
 > - `spring-boot-starter-data-jpa` → use JPA/Relational configuration blocks
 
@@ -117,8 +117,6 @@ security:
 
 ```yaml
 spring:
-  profiles:
-    active: dev
   data:
     mongodb:
       uri: mongodb://localhost:27017/${spring.application.name}-dev
@@ -151,8 +149,6 @@ management:
 
 ```yaml
 spring:
-  profiles:
-    active: dev
   datasource:
     url: jdbc:postgresql://localhost:5432/${spring.application.name}_dev
     username: dev
@@ -238,9 +234,9 @@ spring:
     url: ${TEST_DATASOURCE_URL:jdbc:tc:postgresql:POSTGRES_MAJOR:///testdb}
   jpa:
     hibernate:
-      ddl-auto: create-drop             # TestContainers manages lifecycle
+      ddl-auto: validate                # same as production, so tests exercise the migrations
   flyway:
-    enabled: false                      # ddl-auto handles schema in tests
+    enabled: true
 
 security:
   gateway:
@@ -404,71 +400,10 @@ services:
 
 ## 7. Fail-Fast for Required Variables
 
-In production, validate required variables at context startup:
+- **Missing:** `${VAR}` without a default already stops the startup. No code is needed.
+- **Blank:** `VAR=` resolves to an empty string and passes. The class that uses the value rejects it, as `GatewayAuthFilter` does in `18-security.md`, or a `@Validated` `@ConfigurationProperties` record does with `@NotBlank` (`workflows/secrets.md`).
 
-### MongoDB projects
-
-```java
-/**
- * Security configuration validated at context initialization.
- * Fails immediately if required environment variables are absent.
- */
-@Configuration
-public class AppConfig {
-
-    /**
-     * Gateway token obtained mandatorily from the environment.
-     * Absence of this variable causes a startup failure.
-     *
-     * @param gatewayToken internal gateway authentication token
-     * @throws IllegalArgumentException if the token is null or blank
-     */
-    @Bean
-    public String gatewayToken(@Value("${security.gateway.token}") String gatewayToken) {
-        if (gatewayToken == null || gatewayToken.isBlank()) {
-            throw new IllegalArgumentException("GATEWAY_TOKEN env var is required and must not be blank");
-        }
-        return gatewayToken;
-    }
-}
-```
-
-### JPA/Relational projects
-
-```java
-/**
- * Startup validation for required JPA datasource environment variables.
- * Application fails fast rather than reaching a broken runtime state.
- */
-@Configuration
-public class AppConfig {
-
-    @Bean
-    public String gatewayToken(@Value("${security.gateway.token}") String gatewayToken) {
-        if (gatewayToken == null || gatewayToken.isBlank()) {
-            throw new IllegalArgumentException("GATEWAY_TOKEN env var is required and must not be blank");
-        }
-        return gatewayToken;
-    }
-
-    @Bean
-    public String datasourceValidation(
-            @Value("${spring.datasource.url:}") String datasourceUrl,
-            @Value("${spring.datasource.username:}") String datasourceUsername,
-            @Value("${spring.datasource.password:}") String datasourcePassword) {
-        if (datasourceUrl.isBlank()) {
-            throw new IllegalArgumentException("DATASOURCE_URL env var is required");
-        }
-        if (datasourceUsername.isBlank()) {
-            throw new IllegalArgumentException("DATASOURCE_USERNAME env var is required");
-        }
-        if (datasourcePassword.isBlank()) {
-            throw new IllegalArgumentException("DATASOURCE_PASSWORD env var is required");
-        }
-        return "datasource-validated";
-    }
-}
-```
+Do not write `${VAR:}`. It turns a missing variable into a blank one. Do not register a `String` bean only to run a check.
 
 ---
 
@@ -484,8 +419,4 @@ public class AppConfig {
 - [ ] Structured JSON logging enabled only in the `prod` profile
 - [ ] Tracing with `probability: 0.1` in prod and `1.0` in dev/test
 - [ ] `.env` files in `.gitignore`
-- [ ] Fail-fast documented for all required variables
-
----
-
-*Maintained by [Emerson Lima](https://github.com/Emersondll)*
+- [ ] A missing or blank required variable stops the startup

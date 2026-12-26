@@ -9,7 +9,7 @@
 
 ## 1. Strategy: Offset-Based (Default)
 
-Use **offset pagination** via Spring Data MongoDB's `Pageable`.
+Use **offset pagination** via Spring Data's `Pageable` (MongoDB or JPA).
 
 > Use **cursor pagination** only for real-time feeds with high write volume
 > (e.g., notification timelines). For all other cases, offset is mandatory.
@@ -153,7 +153,7 @@ private void validatePageSize(int size) {
  */
 public PageResponse<UserResponse> findAll(Pageable pageable) {
     Page<User> page = userRepository.findAllByActiveTrue(pageable);
-    Page<UserResponse> mapped = page.map(UserResponse::from);
+    Page<UserResponse> mapped = page.map(UserResponse::fromDomain);
     return PageResponse.from(mapped);
 }
 ```
@@ -186,7 +186,3 @@ parameters:
 - [ ] `PageResponse<T>` used as return type (never Spring's `Page<T>` directly)
 - [ ] Allowed sort fields documented in `openapi.yaml`
 - [ ] Unit test covers: valid page, max size exceeded, empty result
-
----
-
-*Maintained by [Emerson Lima](https://github.com/Emersondll)*

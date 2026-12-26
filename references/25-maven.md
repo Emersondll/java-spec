@@ -68,7 +68,7 @@ Declare in `<dependencyManagement>` so all Spring Cloud starters resolve the cor
 | Dependency | GroupId | ArtifactId | Notes |
 |---|---|---|---|
 | Web | `org.springframework.boot` | `spring-boot-starter-webmvc` on Boot 4, `spring-boot-starter-web` on Boot 3 | REST layer |
-| MongoDB | `org.springframework.boot` | `spring-boot-starter-data-mongodb` | For MongoDB projects — detect via `pom.xml` (see CLAUDE.md database section) |
+| MongoDB | `org.springframework.boot` | `spring-boot-starter-data-mongodb` | For MongoDB projects — detect via `pom.xml` (`06-quality.md`) |
 | Security | `org.springframework.boot` | `spring-boot-starter-security` | GatewayAuthFilter |
 | Validation | `org.springframework.boot` | `spring-boot-starter-validation` | Bean Validation (`@Valid`) |
 | Actuator | `org.springframework.boot` | `spring-boot-starter-actuator` | Health, metrics, prometheus |
@@ -162,7 +162,14 @@ Declare in `<dependencyManagement>` so all Spring Cloud starters resolve the cor
     <groupId>org.flywaydb</groupId>
     <artifactId>flyway-core</artifactId>
 </dependency>
+<dependency>
+    <groupId>org.flywaydb</groupId>
+    <artifactId>flyway-database-postgresql</artifactId>
+    <scope>runtime</scope>
+</dependency>
 ```
+
+The database module is needed from Flyway 10 (Boot 3.3). MySQL uses `flyway-mysql` instead. On Boot 4, replace `flyway-core` with `org.springframework.boot:spring-boot-starter-flyway`, because `flyway-core` alone is no longer auto-configured.
 
 > For JPA test scope, use `spring-boot-starter-test` + `org.testcontainers:postgresql` (see `08-testing.md`).
 
@@ -238,149 +245,20 @@ All plugins go inside `<build><plugins>`.
 
 Do not add `maven-compiler-plugin` with `<source>` and `<target>`. The Boot parent maps `java.version` to the release. A shared library that has no Boot parent sets `<release>` to that same `java.version` (`27-maven-advanced.md`).
 
-### 5.2 maven-surefire-plugin (unit tests only)
+### 5.2 What each plugin does
 
-Excludes integration test files so they don't run during `./mvnw test`.
+The XML is in section 6. Copy the plugin from there.
 
-```xml
-<plugin>
-    <groupId>org.apache.maven.plugins</groupId>
-    <artifactId>maven-surefire-plugin</artifactId>
-    <configuration>
-        <excludes>
-            <exclude>**/*IntegrationTest.java</exclude>
-            <exclude>**/*IT.java</exclude>
-        </excludes>
-    </configuration>
-</plugin>
-```
+| Plugin | Role |
+|---|---|
+| Surefire | Unit tests on `./mvnw test`. Skips `*IntegrationTest`, `*IT`, and the `e2e` tag |
+| Failsafe | `*IntegrationTest` and `*IT` on `./mvnw verify` |
+| JaCoCo | Fails below 80% of lines overall, 90% in a service, 70% in a controller |
+| SpotBugs | Fails on a finding |
+| Checkstyle | Runs in the `validate` phase with the project's `checkstyle.xml` |
+| Sonar | Optional: `./mvnw sonar:sonar -Dsonar.token=${SONAR_TOKEN}` |
 
-### 5.3 maven-failsafe-plugin (integration tests)
-
-Runs `*IntegrationTest` and `*IT` classes during `./mvnw verify`.
-
-```xml
-<plugin>
-    <groupId>org.apache.maven.plugins</groupId>
-    <artifactId>maven-failsafe-plugin</artifactId>
-    <executions>
-        <execution>
-            <goals>
-                <goal>integration-test</goal>
-                <goal>verify</goal>
-            </goals>
-        </execution>
-    </executions>
-</plugin>
-```
-
-### 5.4 jacoco-maven-plugin (coverage gate 80%)
-
-```xml
-<plugin>
-    <groupId>org.jacoco</groupId>
-    <artifactId>jacoco-maven-plugin</artifactId>
-    <version>${jacoco.version}</version>
-    <executions>
-        <execution>
-            <id>prepare-agent</id>
-            <goals>
-                <goal>prepare-agent</goal>
-            </goals>
-        </execution>
-        <execution>
-            <id>report</id>
-            <phase>test</phase>
-            <goals>
-                <goal>report</goal>
-            </goals>
-        </execution>
-        <execution>
-            <id>check</id>
-            <goals>
-                <goal>check</goal>
-            </goals>
-            <configuration>
-                <rules>
-                    <rule>
-                        <element>CLASS</element>
-                        <excludes>
-                            <exclude>*Config</exclude>
-                            <exclude>*Application</exclude>
-                            <exclude>*Filter</exclude>
-                        </excludes>
-                        <limits>
-                            <limit>
-                                <counter>LINE</counter>
-                                <value>COVEREDRATIO</value>
-                                <minimum>0.80</minimum>
-                            </limit>
-                        </limits>
-                    </rule>
-                </rules>
-            </configuration>
-        </execution>
-    </executions>
-</plugin>
-```
-
-### 5.5 sonar-maven-plugin (optional — SonarQube)
-
-```xml
-<plugin>
-    <groupId>org.sonarsource.scanner.maven</groupId>
-    <artifactId>sonar-maven-plugin</artifactId>
-    <!-- Set the current sonar-maven-plugin release. This file does not pin it. -->
-</plugin>
-```
-
-Run with: `./mvnw sonar:sonar -Dsonar.token=${SONAR_TOKEN}`
-
-### 5.6 spotbugs-maven-plugin
-
-```xml
-<plugin>
-    <groupId>com.github.spotbugs</groupId>
-    <artifactId>spotbugs-maven-plugin</artifactId>
-    <version>${spotbugs.version}</version>
-    <configuration>
-        <effort>Max</effort>
-        <threshold>Low</threshold>
-        <failOnError>true</failOnError>
-    </configuration>
-    <executions>
-        <execution>
-            <goals>
-                <goal>check</goal>
-            </goals>
-        </execution>
-    </executions>
-</plugin>
-```
-
-### 5.7 maven-checkstyle-plugin
-
-```xml
-<plugin>
-    <groupId>org.apache.maven.plugins</groupId>
-    <artifactId>maven-checkstyle-plugin</artifactId>
-    <version>3.3.1</version>
-    <configuration>
-        <configLocation>checkstyle.xml</configLocation>
-        <failsOnError>true</failsOnError>
-        <consoleOutput>true</consoleOutput>
-    </configuration>
-    <executions>
-        <execution>
-            <id>validate</id>
-            <phase>validate</phase>
-            <goals>
-                <goal>check</goal>
-            </goals>
-        </execution>
-    </executions>
-</plugin>
-```
+An e2e class is named `*IT`, so Failsafe picks it up, and carries `@Tag("e2e")`. JaCoCo cannot tell a custom query from generated CRUD, so review the 60% repository target in the report.
 
 ---
 
@@ -528,6 +406,7 @@ Run with: `./mvnw sonar:sonar -Dsonar.token=${SONAR_TOKEN}`
                         <exclude>**/*IntegrationTest.java</exclude>
                         <exclude>**/*IT.java</exclude>
                     </excludes>
+                    <excludedGroups>e2e</excludedGroups>
                 </configuration>
             </plugin>
 
@@ -545,11 +424,18 @@ Run with: `./mvnw sonar:sonar -Dsonar.token=${SONAR_TOKEN}`
                 </executions>
             </plugin>
 
-            <!-- JaCoCo coverage gate — 80% minimum -->
+            <!-- JaCoCo coverage gate: 80% overall, 90% per service, 70% per controller -->
             <plugin>
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>
                 <version>${jacoco.version}</version>
+                <configuration>
+                    <excludes>
+                        <exclude>**/*Config.class</exclude>
+                        <exclude>**/*Application.class</exclude>
+                        <exclude>**/*Filter.class</exclude>
+                    </excludes>
+                </configuration>
                 <executions>
                     <execution>
                         <id>prepare-agent</id>
@@ -559,7 +445,7 @@ Run with: `./mvnw sonar:sonar -Dsonar.token=${SONAR_TOKEN}`
                     </execution>
                     <execution>
                         <id>report</id>
-                        <phase>test</phase>
+                        <phase>verify</phase>
                         <goals>
                             <goal>report</goal>
                         </goals>
@@ -572,17 +458,39 @@ Run with: `./mvnw sonar:sonar -Dsonar.token=${SONAR_TOKEN}`
                         <configuration>
                             <rules>
                                 <rule>
-                                    <element>CLASS</element>
-                                    <excludes>
-                                        <exclude>*Config</exclude>
-                                        <exclude>*Application</exclude>
-                                        <exclude>*Filter</exclude>
-                                    </excludes>
+                                    <element>BUNDLE</element>
                                     <limits>
                                         <limit>
                                             <counter>LINE</counter>
                                             <value>COVEREDRATIO</value>
                                             <minimum>0.80</minimum>
+                                        </limit>
+                                    </limits>
+                                </rule>
+                                <rule>
+                                    <element>CLASS</element>
+                                    <includes>
+                                        <include>*Service</include>
+                                        <include>*ServiceImpl</include>
+                                    </includes>
+                                    <limits>
+                                        <limit>
+                                            <counter>LINE</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>0.90</minimum>
+                                        </limit>
+                                    </limits>
+                                </rule>
+                                <rule>
+                                    <element>CLASS</element>
+                                    <includes>
+                                        <include>*Controller</include>
+                                    </includes>
+                                    <limits>
+                                        <limit>
+                                            <counter>LINE</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>0.70</minimum>
                                         </limit>
                                     </limits>
                                 </rule>
@@ -676,7 +584,3 @@ Run with: `./mvnw sonar:sonar -Dsonar.token=${SONAR_TOKEN}`
 - [ ] `./mvnw verify` is green before any commit
 - [ ] `spring-boot-starter-amqp` added only if service publishes/consumes events
 - [ ] TestContainers used for `@SpringBootTest` integration tests
-
----
-
-*Maintained by [Emerson Lima](https://github.com/Emersondll)*

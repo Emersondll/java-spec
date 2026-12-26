@@ -371,7 +371,6 @@ public class ResponseHandler {
  * - Lookup: O(log n) with index
  * 
  * @author Emerson Lima
- * @version [Version number]
  * @since [Release version when introduced]
  * 
  * @see [Related class 1] for related functionality
@@ -587,7 +586,6 @@ public class UserService {
  * All operations are delegated to thread-safe repositories and services.
  * 
  * @author Emerson Lima
- * @version 1.0
  * @since 1.0.0
  * @see UserRepository for database operations
  */
@@ -636,7 +634,7 @@ Each record field MUST be documented explaining:
 - [ ] Thread-safety documented (if relevant)
 - [ ] No spelling errors in JavaDoc
 - [ ] Code examples in {@code} blocks where helpful
-- [ ] @since, @author, @version included for classes
+- [ ] `@author Emerson Lima` on every public type
 - [ ] @see references to related classes
 
 > See also: **25-maven.md** — complete plugin configuration including `maven-javadoc-plugin`, JaCoCo, Surefire and all mandatory plugins.

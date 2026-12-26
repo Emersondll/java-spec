@@ -35,6 +35,8 @@ Both generations, and every Boot 3.x release back to 3.0, are in scope on Java 1
 | JUnit | Jupiter 5, managed by the parent | Jupiter 6, managed by the parent |
 | springdoc | 2.8.x (2.8.15 or newer on Boot 3.5) | 3.0.x (3.0.1 or newer) |
 | Resilience4j starter | `resilience4j-spring-boot3` | `resilience4j-spring-boot4` |
+| OTLP trace endpoint | `management.otlp.tracing.endpoint` | `management.opentelemetry.tracing.export.otlp.endpoint`. The old key is ignored |
+| Tracing dependencies | `micrometer-tracing-bridge-otel` and `opentelemetry-exporter-otlp` | `spring-boot-starter-opentelemetry` |
 | Null into a primitive | Boot 3 accepts null by default | Boot 4 / Jackson 3 may reject it. Set `spring.jackson.deserialization.fail-on-null-for-primitives: false` only to keep an existing contract |
 
 Spring Cloud trains, confirmed against the Boot line before copying a patch:
@@ -44,6 +46,9 @@ Spring Cloud trains, confirmed against the Boot line before copying a patch:
 | 3.4.x | 2024.0.x |
 | 3.5.x | 2025.0.x |
 | 4.0.x | 2025.1.x |
+| 4.2.x | 2026.0.x |
+
+For a Boot line that is not listed, such as 4.1.x, read the supported-versions table of Spring Cloud before choosing. Do not guess from the nearest row.
 
 Prefer `spring-cloud-starter-circuitbreaker-resilience4j` and let the train manage the version. A direct Resilience4j dependency uses the artifact for that Boot generation. `resilience4j-spring-boot3` does not start on Boot 4.
 
@@ -71,9 +76,11 @@ SpotBugs 4.8.3.1 does not understand current class files.
 
 `MONGO_MAJOR` and `POSTGRES_MAJOR` in other files are not image tags. Replace them with the major the service already runs. A new service uses the current stable major of that engine. Do not keep a major copied from an old example.
 
+The observability versions in `12-otel.md` are tokens too. The collector, Loki, and Tempo configuration in that file was validated with collector 0.167.0, Loki 3.7.11, and Tempo 3.1.2. Validate it again when you pin another release.
+
 ## New service defaults
 
-When the user asks for a new service and does not name a version: Java 25, current Spring Boot 4 patch, the 2025.1 Spring Cloud train, JaCoCo 0.8.15 or newer, SpotBugs 4.10.5 or newer, springdoc 3.0.x, `spring-boot-starter-webmvc`, `@MockitoBean`. Maven Wrapper unless the user asks for Gradle. Temurin image tag equal to that Java major. Any already-declared Java 17+ and Boot 3.x or 4.x line stays as it is.
+When the user asks for a new service and does not name a version: Java 25, current Spring Boot 4 patch, the Spring Cloud train that supports that Boot line, JaCoCo 0.8.15 or newer, SpotBugs 4.10.5 or newer, springdoc 3.0.x, `spring-boot-starter-webmvc`, `@MockitoBean`. Maven Wrapper unless the user asks for Gradle. Temurin image tag equal to that Java major. Any already-declared Java 17+ and Boot 3.x or 4.x line stays as it is.
 
 ## Existing service
 

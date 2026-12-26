@@ -43,7 +43,6 @@ Maven: `./mvnw -q javadoc:javadoc`. Gradle: `./gradlew javadoc`. Warnings on the
 Follow `generate-openapi.md`. The document lists the mappings that exist and no others. README files point at `openapi.yaml`. They do not copy the operations.
 
 ### 4. Project docs, in this order
-Follow the 15-step generation order from `../29-docs.md` section 4.3:
 1. `docs/README.md` (index) then root `README.md`
 2. `architecture.md`, `context.md`, `configuration.md`, `deployment.md`
 3. `observability.md`, `events.md`, `troubleshooting.md`
@@ -60,7 +59,7 @@ Content guidance that makes docs useful (not just compliant):
 - Diagrams: Mermaid only where structure matters (architecture, data flow, SAGA). Keep them small enough to read.
 
 ### 5. Validate
-Run the validation checklist from `../29-docs.md` section 4.4, and in addition:
+Run the checklist in `../29-docs.md` section 7, and in addition:
 
 ```bash
 # every relative link resolves

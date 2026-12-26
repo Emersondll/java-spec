@@ -30,7 +30,7 @@ Use jqwik for a pure function with a wide input space: money rounding, a parser,
 
 ## Security tests
 
-- Gateway filter: missing token 401, wrong token 401, right token passes (`18-security.md`).
+- Gateway filter: missing token 401, wrong token 401, right token passes, and a blank configured token stops the startup (`18-security.md`).
 - IDOR: another caller's id returns 403.
 - Resource server, when `35-identity.md` applies: bad signature 401, wrong audience 401, missing role 403.
 - A test does not print the token.

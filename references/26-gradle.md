@@ -128,8 +128,7 @@ Register a task only when a command will call it. A task with no action is unuse
 
 ```kotlin
 tasks.named<Test>("test") {
-    useJUnitPlatform()
-    filter {
+    useJUnitPlatform {
         excludeTags("e2e")
     }
 }
@@ -173,7 +172,35 @@ Gradle TestKit tests a convention plugin in `build-logic` or `buildSrc`. Do not 
 
 `./gradlew check` is the gate before a commit, the same floors as `08-testing.md`.
 
-- JaCoCo `toolVersion` is the matrix floor for the project's Java major.
+- JaCoCo `toolVersion` is the matrix floor for the project's Java major. The gate, with the `jacoco` plugin applied:
+
+```kotlin
+val notMeasured = listOf("**/*Config.class", "**/*Application.class", "**/*Filter.class")
+
+tasks.withType<JacocoReportBase>().configureEach {
+    classDirectories.setFrom(sourceSets.main.get().output.classesDirs.asFileTree.matching { exclude(notMeasured) })
+}
+
+tasks.jacocoTestCoverageVerification {
+    dependsOn(tasks.test)
+    violationRules {
+        rule { limit { counter = "LINE"; minimum = "0.80".toBigDecimal() } }
+        rule {
+            element = "CLASS"
+            includes = listOf("*Service", "*ServiceImpl")
+            limit { counter = "LINE"; minimum = "0.90".toBigDecimal() }
+        }
+        rule {
+            element = "CLASS"
+            includes = listOf("*Controller")
+            limit { counter = "LINE"; minimum = "0.70".toBigDecimal() }
+        }
+    }
+}
+
+tasks.check { dependsOn(tasks.jacocoTestCoverageVerification) }
+```
+
 - PIT (`info.solidsoft.pitest` or the current PIT Gradle plugin) on domain and service packages. New services hold 70% mutation score. Do not lower the score of a class you touch.
 - SpotBugs uses an engine from the matrix. Do not pin 4.8.3.1.
 

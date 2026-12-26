@@ -74,7 +74,17 @@ Mandatory format: `idx_<table_name>_<columns>`
 ```java
 package com.company.domain;
 
-import jakarta.persistence.*;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Index;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
+import jakarta.persistence.Table;
 import java.time.Instant;
 
 /**
@@ -233,7 +243,3 @@ spring:
 - [ ] Corresponding Flyway migration file is placed under `db/migration/`
 - [ ] Index names follow the `idx_<table_name>_<columns>` pattern
 - [ ] Primary keys use `BIGSERIAL` (JPA `Long`) or database-appropriate autoincrement ID
-
----
-
-*Maintained by [Emerson Lima](https://github.com/Emersondll)*

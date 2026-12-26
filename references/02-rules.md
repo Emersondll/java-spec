@@ -63,21 +63,4 @@ English for code, JavaDoc, commits, pull requests, and documentation.
 
 Base `application.yml` does not embed secrets and does not default `GATEWAY_TOKEN`. Sampling is 1.0 in dev and test, and 0.1 in prod. See `24-profiles.md`.
 
-## Where to go next
-
-| Task | File |
-|---|---|
-| Versions | `01-versions.md` |
-| Tests, e2e, mutation | `workflows/run-tests.md` |
-| Refactor | `workflows/refactor.md` |
-| Docs | `workflows/write-docs.md` |
-| Generate OpenAPI and apply JavaDoc | `workflows/generate-openapi.md` |
-| Gradle | `26-gradle.md` |
-| Maven beyond the single POM | `27-maven-advanced.md` |
-| Engines, Redis, Liquibase, deadlocks | `33-data.md` |
-| Kafka, inbox, redrive | `34-messaging.md` |
-| OAuth2, JWT, Keycloak | `35-identity.md` |
-| Failure scenarios | `36-scenarios.md` |
-| Extra test libraries | `37-more-tests.md` |
-| WebFlux, Batch, Helm, other CI | `38-platform.md` |
-| Logs and `AppConstants` | `32-logging.md` |
+The file for each subject is in `00-index.md`.

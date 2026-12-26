@@ -45,6 +45,7 @@ CORS is an allow-list of origins in configuration. No `*` with credentials. The 
 ## Passwords and cryptography
 
 - Passwords are encoded with the Boot `PasswordEncoder` (bcrypt). Do not store or log the raw password. Do not write a custom hash.
+- Encryption keys, IVs, and forbidden algorithms are in `workflows/secrets.md`.
 - Compare secrets with `MessageDigest.isEqual` or the encoder's matches. Do not use `String.equals` on a token.
 - TLS is terminated at the ingress. Do not disable certificate checks on a server call.
 

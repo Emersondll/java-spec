@@ -61,7 +61,7 @@ If a stale event can arrive late, the payload carries a monotonic version. The c
 
 ## Event version and correlation
 
-The envelope carries `eventVersion` starting at 1. A compatible change adds an optional field. A breaking change increments the version and keeps a consumer that understands the previous version until producers have moved. Do not remove a field in the same release that consumers still read.
+The envelope carries `version` starting at 1 (`20-rabbitmq.md`). A compatible change adds an optional field. A breaking change increments the version and keeps a consumer that understands the previous version until producers have moved. Do not remove a field in the same release that consumers still read.
 
 `traceId` goes in the message header. The consumer puts it in MDC for the handling logs and does not log the payload when the payload has PII.
 

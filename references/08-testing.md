@@ -204,7 +204,7 @@ class UserServiceTest {
 
 ## Integration Testing with Spring Context
 
-> **Detect from `pom.xml`:** If `spring-boot-starter-data-mongodb` is present → use the MongoDB pattern below. If `spring-boot-starter-data-jpa` is present → use the JPA/Relational pattern. Never mix them.
+> **Detect from `pom.xml` or `build.gradle(.kts)`:** If `spring-boot-starter-data-mongodb` is present → use the MongoDB pattern below. If `spring-boot-starter-data-jpa` is present → use the JPA/Relational pattern. Never mix them.
 
 ### MongoDB Projects — Repository Tests
 
@@ -551,7 +551,7 @@ class UserControllerTest {
         mockMvc.perform(get("/api/v1/users/non-existent-id"))
             .andExpect(status().isNotFound())
             .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"))
-            .andExpect(jsonPath("$.message").exists());
+            .andExpect(jsonPath("$.detail").exists());
     }
 
     /**
@@ -580,7 +580,7 @@ class UserControllerTest {
                 .content(requestJson))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
-            .andExpect(jsonPath("$.message").exists());
+            .andExpect(jsonPath("$.detail").exists());
     }
 }
 ```
@@ -673,99 +673,16 @@ Examples:
 - shouldListUsersWithPagination
 ```
 
-## JaCoCo Coverage Configuration (Maven)
+## Coverage gate
 
-```xml
-<!-- pom.xml — jacoco-maven-plugin -->
-<plugin>
-    <groupId>org.jacoco</groupId>
-    <artifactId>jacoco-maven-plugin</artifactId>
-    <version>${jacoco.version}</version>
-    <executions>
-        <execution>
-            <id>prepare-agent</id>
-            <goals><goal>prepare-agent</goal></goals>
-        </execution>
-        <execution>
-            <id>report</id>
-            <phase>test</phase>
-            <goals><goal>report</goal></goals>
-        </execution>
-        <execution>
-            <id>check</id>
-            <goals><goal>check</goal></goals>
-            <configuration>
-                <rules>
-                    <rule>
-                        <element>CLASS</element>
-                        <excludes>
-                            <exclude>*Config</exclude>
-                            <exclude>*Application</exclude>
-                            <exclude>*Filter</exclude>
-                        </excludes>
-                        <limits>
-                            <limit>
-                                <counter>LINE</counter>
-                                <value>COVEREDRATIO</value>
-                                <minimum>0.80</minimum>
-                            </limit>
-                        </limits>
-                    </rule>
-                </rules>
-            </configuration>
-        </execution>
-    </executions>
-</plugin>
-```
+The build fails below the targets at the top of this file. The configuration is in `25-maven.md` (section 6) for Maven and in `26-gradle.md` for Gradle. The pipeline is in `31-cicd.md`.
 
-Run coverage verification:
+| | Maven | Gradle |
+|---|---|---|
+| Run the tests and the gate | `./mvnw verify` | `./gradlew check` |
+| HTML report | `target/site/jacoco/index.html` | `build/reports/jacoco/test/html/index.html` |
 
-```bash
-./mvnw verify
-```
-
-Generate HTML report only:
-
-```bash
-./mvnw jacoco:report
-```
-
-## CI/CD Integration
-
-```yaml
-# .github/workflows/test.yml
-name: Tests and Coverage
-on: [push, pull_request]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          java-version: '25' # match pom.xml java.version; 17 and 21 are valid
-          distribution: 'temurin'
-
-      - name: Run tests and coverage check
-        run: ./mvnw verify
-
-      - name: Generate coverage report
-        run: ./mvnw jacoco:report
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v4
-        with:
-          files: ./target/site/jacoco/jacoco.xml
-          fail_ci_if_error: true
-```
-
-> **MongoDB in CI:** The TestContainers setup starts a real `mongo:MONGO_MAJOR` Docker container
-> automatically during the test run. No separate `services:` block is needed in the CI
-> workflow when using TestContainers — Docker must be available on the runner (it is on
-> `ubuntu-latest`).
+Testcontainers starts the database during the run. The CI runner needs Docker and no `services:` block.
 
 ## Test Checklist
 
@@ -778,7 +695,7 @@ jobs:
 - [ ] Full integration tests use `@SpringBootTest` + `@ActiveProfiles("test")`
 - [ ] API tests verify HTTP contract with MockMvc
 - [ ] Error codes match `19-errors.md` (`VALIDATION_ERROR`, `RESOURCE_NOT_FOUND`, etc.)
-- [ ] Coverage > 80% (`./mvnw verify` passes JaCoCo gate)
+- [ ] `./mvnw verify` or `./gradlew check` passes the coverage gate
 - [ ] No `@Disabled` tests (remove or implement)
 - [ ] Test names follow `should[Behavior]When[Condition]` pattern
 - [ ] `@BeforeEach` cleans database state (MongoDB or Relational) instead of relying on `@Transactional`

@@ -9,28 +9,9 @@
 
 ---
 
-## 0. Scope & Relationship to Other Specs
+## 0. Scope
 
-This spec is strictly about **project-level documentation artifacts** (README,
-architecture diagrams, runbooks, configuration guides). It does **not** redefine
-rules already covered by other specs. The table below clarifies boundaries:
-
-| Concern | Authoritative Spec | This Spec's Role |
-|---|---|---|
-| JavaDoc on classes/methods/records | `06-quality.md`, `07-java.md` | **Does not override** — README links to JavaDoc output |
-| API contract (endpoints, schemas, examples) | `17-openapi.md` | **Does not duplicate** — README references `openapi.yaml` as single source of truth |
-| Error envelope format | `19-errors.md` | **Does not duplicate** — troubleshooting links to error spec |
-| Observability (logs, metrics, tracing) | `10-observability.md`, `12-otel.md` | **Does not duplicate** — observability doc links to these specs |
-| Docker & deployment | `11-docker.md` | **Does not duplicate** — deployment doc links to Docker spec |
-| Security (GatewayAuthFilter, IDOR, secrets) | `18-security.md` | **Does not duplicate** — context doc links to security spec |
-| Spring profiles & configuration | `24-profiles.md` | **Does not duplicate** — configuration doc links to profiles spec |
-| RabbitMQ & SAGA events | `20-rabbitmq.md` | **Does not duplicate** — events doc links to SAGA spec |
-| Pagination standard | `21-pagination.md` | **Does not duplicate** — README links to pagination spec |
-| MongoDB indexes | `22-mongodb.md` | **Does not duplicate** — architecture doc links to index spec |
-| Relational indexes & migrations | `23-jpa.md` | **Does not duplicate** — architecture doc links to index spec |
-| HTTP idempotency | `28-idempotency.md` | **Does not duplicate** — architecture doc links to idempotency spec |
-| Git branching & PR workflow | `30-git.md` | **Does not duplicate** — deployment/contributing docs reference branching spec |
-| CI/CD, secrets, Vault, Kubernetes, ArgoCD | `31-cicd.md` | **Does not duplicate** — deployment and configuration docs reference this spec |
+This file covers project documents: README, architecture, configuration, and runbooks. JavaDoc is in `07-java.md` and the API contract in `17-openapi.md`. The order of work is `workflows/write-docs.md`.
 
 > **Golden Rule:** Documentation MUST adhere to all existing specs. If a rule is
 > defined elsewhere, the documentation references it — never duplicates or
@@ -273,23 +254,7 @@ of each. No content duplication.
 
 ---
 
-## 4. AI Usage Guidelines (MUST)
-
-When an AI generates or updates documentation for a microservice, it MUST follow
-these rules:
-
-### 4.1 Pre-Generation Checklist
-
-Before generating any documentation, the AI MUST:
-
-1. **Read the skill references the task needs**, starting with `01-versions.md` when a version is involved. Do not load every reference for a small edit.
-2. **Read existing code** — understand the actual implementation, endpoints,
-   configurations, and dependencies.
-3. **Identify the service name and domain** — use accurate naming throughout.
-4. **Check for existing documentation** — update rather than overwrite; preserve
-   any manually written content that is still accurate.
-
-### 4.2 Content Rules
+## 4. Content Rules (MUST)
 
 | Rule | Description |
 |---|---|
@@ -302,64 +267,9 @@ Before generating any documentation, the AI MUST:
 | **Diagrams** | Use Mermaid only where it adds structural clarity (architecture, data flow, SAGA) — not for trivial illustrations |
 | **Links** | Use relative links within the repository; absolute links only for external resources |
 
-### 4.3 Generation Workflow
-
-When generating documentation for a microservice, the AI MUST follow this order:
-
-```
-1. Read the references the document depends on
-2. Read source code           → Understand actual implementation
-3. Read existing docs         → Identify what needs update vs creation
-4. Generate docs/README.md    → Create the supplementary docs index
-5. Generate README.md         → Create the root-level entry point
-6. Generate architecture.md   → Document internal structure
-7. Generate context.md        → Document system boundaries
-8. Generate configuration.md  → Document all env vars and profiles
-9. Generate deployment.md     → Document Docker, CI/CD, rollback
-10. Generate observability.md → Document logs, metrics, tracing
-11. Generate events.md        → Document published/consumed events
-12. Generate troubleshooting.md → Document common issues
-13. Generate runbooks/         → Create incident templates
-14. Validate cross-references  → Ensure all links resolve
-15. Verify no spec violations  → Final compliance check
-```
-
-### 4.4 Validation Checklist for AI
-
-After generating documentation, the AI MUST verify:
-
-- [ ] `README.md` does not list API endpoints (references `openapi.yaml` instead)
-- [ ] `README.md` includes a "General Architecture" section with Mermaid diagram
-- [ ] `README.md` includes an "API Contract" section pointing to `openapi.yaml`
-- [ ] No content from `openapi.yaml` is duplicated in any documentation file
-- [ ] No content from the skill references is duplicated — link the behavior, do not paste the spec
-- [ ] The API contract is referenced once: `openapi.yaml` or the OpenAPI annotations, matching the code
-- [ ] Configuration section references `24-profiles.md`
-- [ ] Security section references `18-security.md`
-- [ ] Observability section references `10-observability.md`
-- [ ] Events section references `20-rabbitmq.md`
-- [ ] Error handling section references `19-errors.md`
-- [ ] All Mermaid diagrams render correctly
-- [ ] All internal links resolve to existing files
-- [ ] No fabricated data (endpoints, variables, integrations)
-- [ ] All documentation is in English
-- [ ] `README.md` is ≤ 200 lines
-- [ ] Markdown is clean, professional, and well-structured
-
-### 4.5 Prohibited Actions
-
-The AI MUST NOT:
-
-- Invent endpoints, integrations, variables, or business rules not present in the codebase
-- Duplicate the OpenAPI contract in README or any other doc
-- Document the format the repository already uses. Do not treat OpenAPI annotations as forbidden. Do not invent endpoints in examples.
-- Include stack traces, internal class names, or sensitive data in documentation
-- Generate documentation in any language other than English
-- Create excessively long documents — keep each file focused and < 300 lines
-- Use `LocalDateTime` in examples — always use `Instant` (per `06-quality.md`)
-- Use `Long` for MongoDB entity IDs — MongoDB uses `String`; JPA/Relational projects use `Long` (per `06-quality.md` and `23-jpa.md`)
-- Reference `@Autowired` field injection in examples — always constructor injection
-- Convert an existing `application.properties` to YAML unless the user asks. Document the format the repository already uses.
+- No stack trace, internal class name, or sensitive data in a document.
+- Each file stays under 300 lines, and the README under 200.
+- Examples follow the code rules: `Instant`, constructor injection, and the id type of the database.
 
 ---
 
@@ -415,9 +325,5 @@ The AI MUST NOT:
 - [ ] `openapi.yaml` at `src/main/resources/static/openapi.yaml`
 - [ ] All documentation in English
 - [ ] No fabricated data or placeholder endpoints
-- [ ] All cross-references and links valid
+- [ ] All cross-references and links valid, and Mermaid diagrams render
 - [ ] `./mvnw verify` or `./gradlew check` still green (documentation changes did not break the build)
-
----
-
-*Maintained by [Emerson Lima](https://github.com/Emersondll)*

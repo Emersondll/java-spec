@@ -323,10 +323,16 @@ target/
 .env
 .env.*
 *.env
+secrets/
+vault-token
 application-secret.yml
 *.key
+*.pem
 *.p12
+*.pfx
 *.jks
+*.keystore
+!.env.example
 
 # OS
 .DS_Store
@@ -365,7 +371,3 @@ Before opening a PR:
 | `25-maven.md` | What `./mvnw verify` runs: JaCoCo gate, SpotBugs, Failsafe, Checkstyle |
 | `17-openapi.md` | `openapi.yaml` must be updated before PR if endpoints changed |
 | `18-security.md` | Secrets management rules that apply to commits and branches |
-
----
-
-*Maintained by [Emerson Lima](https://github.com/Emersondll)*
