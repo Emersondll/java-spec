@@ -39,8 +39,6 @@ Use `--project` for cloud agents and CI, which do not see your home folder. Do n
 
 Without `bash`, copy `SKILL.md`, `README.md`, `LICENSE`, `references/`, and `scripts/` into `<target>/.claude/skills/java-spec/`, and `agents/java-spec-engineer.md` into `<target>/.claude/agents/`. The folder must be called `java-spec`.
 
-For an application that imports a skill as a file, use `java-spec.skill`. It is a zip of the same content.
-
 ## Use
 
 Open your Java project, not this repository, and ask.
@@ -144,9 +142,7 @@ java-spec/
 │   └── workflows/              procedures, step by step
 ├── scripts/
 │   └── audit_java.py           mechanical checks
-├── install.sh                  installs the skill and the agent
-├── package.py                  rebuilds java-spec.skill
-└── java-spec.skill             the package, as one file
+└── install.sh                  installs java-spec and optionally Athena
 ```
 
 When two files disagree, `SKILL.md` wins for behavior and `references/01-versions.md` wins for versions. `references/workflows/practices.md` never overrides a numbered reference.
@@ -174,8 +170,7 @@ The full list, one line per file, is `references/00-index.md`. By need:
 
 1. Edit the topic file. Put version numbers only in `references/01-versions.md`.
 2. If you add a file, list it in the router of `SKILL.md` and in `references/00-index.md`.
-3. Run `python3 package.py` to rebuild `java-spec.skill`.
-4. Run `./install.sh` again, unless you installed with `--link`.
+3. Run `./install.sh` (or `./install.sh --athena`) again, unless you installed with `--link`.
 
 ## License
 
