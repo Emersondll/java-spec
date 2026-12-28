@@ -2,15 +2,16 @@
 
 Back-end standard for Java 17 or newer and Spring Boot 3 or 4, on Maven or Gradle. Maintainer: Emerson Lima — https://github.com/Emersondll
 
-The repository has three parts:
+The repository has four parts:
 
 | Part | What it is | Where |
 |---|---|---|
 | Specification | The rules, with examples, one topic per file | `references/` |
 | Skill `java-spec` | Tells a coding agent which rules apply and which files to open | `SKILL.md` |
 | Agent `java-spec-engineer` | Does the work in any project: detects the stack, applies the skill, verifies, reports | `agents/java-spec-engineer.md` |
+| Athena (optional) | 18-agent team from requirements to release, using `java-spec` for the back end | `athena/` ([guide in Portuguese](athena/README.md)) |
 
-It works with Claude Code and Cursor. Both read skills and agents from `.claude/`.
+It works with Claude Code, Cursor, and tools that read `.claude/` or `.agents/`.
 
 ## Install
 
@@ -19,17 +20,20 @@ You need `git` and `bash`.
 ```bash
 git clone git@github.com:Emersondll/java-spec.git
 cd java-spec
-./install.sh
+./install.sh            # java-spec only
+./install.sh --athena   # java-spec + Athena (18 agents)
 ```
 
-This installs the skill and the agent in `~/.claude`, so every project of this user can use them. Start a new session afterwards.
+This installs into `~/.claude`, so every project of this user can use them. Start a new session afterwards.
 
 | Command | Result |
 |---|---|
-| `./install.sh` | For all your projects, in `~/.claude` |
+| `./install.sh` | `java-spec` for all your projects, in `~/.claude` |
+| `./install.sh --athena` | `java-spec` + Athena for all your projects, in `~/.claude` |
 | `./install.sh --project ~/code/orders` | For one repository, in its `.claude`. Commit that folder to share it with the team |
+| `./install.sh --dir .agents` | Installs into `.agents` instead of `.claude` (combine with `--project` or `--athena`) |
 | `./install.sh --link` | Links to this clone instead of copying. A `git pull` here updates the install |
-| `./install.sh --uninstall` | Removes both. Add `--project <dir>` for one repository |
+| `./install.sh --uninstall` | Removes `java-spec`. Add `--athena` to remove only Athena and keep `java-spec` |
 
 Use `--project` for cloud agents and CI, which do not see your home folder. Do not combine it with `--link` when you commit the folder, because the link only works on your machine.
 
@@ -134,6 +138,7 @@ java-spec/
 ├── SKILL.md                    contract and router
 ├── agents/
 │   └── java-spec-engineer.md   agent for any project
+├── athena/                     optional 18-agent team (README, agents, skills)
 ├── references/
 │   ├── 00-index.md … 39-refactor-checklist.md
 │   └── workflows/              procedures, step by step
